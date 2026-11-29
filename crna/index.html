@@ -17,7 +17,7 @@
    push-driven gate (adminSettings.requiredBuilds — armed by the admin page). */
 (function () {
   var PAGE = "index";  // this page's key in versions.json
-  var BUILD = 295;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 296;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; window.PAGE = PAGE; // [build 139 · GATE]
   var lastCheck = 0;
   function check() {
@@ -818,7 +818,7 @@ body{padding:max(40px,var(--sa-tt)) max(20px,var(--sa-r)) max(40px,var(--sa-b)) 
       <ul class="rules-list" style="margin-top:4px">
         <li>E-mail alerts tell you when someone else's bid changes your projection on a week you bid on, and when a bid you withdrew would now win. Turn either off in the ☰ menu → Alerts.</li><!-- [220 · §288] the two alert rules (plan §11b line 1; line 2 = §11k item 4) -->
         <li>Week out of reach? Use “Notify if a week opens up” in the ☰ menu → Alerts with the bid you'd place. If that bid could later win or be under review, you'll be e-mailed and the timer restarts so you have time to bid. Lasts until the phase ends.</li><!-- [221 · §292] the get-in rule line, as ruled (10:26 AM) · [228 · §297] item 212 · [229 · §297] item 212 · [399 · §306] L5 "timer" -->
-        <li id="rulePush">Push alerts: each person turns them on from the menu, on each device. Every e-mail from the auction also comes as a push alert on those devices.</li><!-- [547 · push] the push alerts rule, his words (PLAN.md §Wording, 22 Nov 2026), beside the e-mail alert lines; the welcome e-mail carries it word for word -->
+        <li id="rulePush">Push alerts: each person turns them on from the menu, on each device. Every e-mail from the auction also comes as a push alert on those devices. Signing out turns them off on that device, and signing back in there offers to turn them on again; if they stop on a device for another reason, the site says so at the next visit.</li><!-- [547 · push] the push alerts rule, his words (PLAN.md §Wording, 22 Nov 2026), beside the e-mail alert lines; the welcome e-mail carries it word for word -->
       </ul>
     </div>
     <div class="modal-buttons"><button type="button" class="btn-primary" id="rulesClose" onclick="closeRules()">Close</button></div>
@@ -8058,6 +8058,9 @@ try{ document.addEventListener('keydown',ev=>{ try{ if(ev.key!=='Escape') return
 const PU_IOS="On iPhone and iPad, push alerts work only in the web app. In Safari or Chrome, tap Share, then Add to Home Screen, then open the web app.";
 const PU_NONE="This browser can't show push alerts.";
 const PU_BLOCKED="Notifications for this site are off in this device's settings. Turn them on there, then come back here.";
+// [577 · §585] the two notices (PLAN tests/docs/build577-push-stopped/PLAN.md, as approved 10:00 AM)
+const PU_WAS_T="Push alerts are off on this device", PU_WAS_M="Signing out turned them off.", PU_WAS_YES="Turn on push alerts", PU_WAS_NO="Leave off";
+const PU_LOST_T="Push alerts stopped on one of your devices", PU_LOST_M="To get them again, open ☰ → Alerts on that device and turn on Push alerts on this device.", PU_LOST_OK="OK";
 const PU_MAX=5; // devices per person (the rules allow no more)
 const PU_TRIES=3, PU_RETRY_MS=2000; // [548] A2 a turn-on asks for its push address up to 3 times in all, about 2 seconds apart
 // The box: open, a turn on / off under way, whose, which of the four it shows ('' while it is finding out), this device on or off, the person's
@@ -8112,6 +8115,90 @@ function _puOnSaved(user){
 }
 function _puOnSave(v){
   try{ localStorage.setItem('crna_kp_push_on',String(v||'')); }catch(_){}
+}
+// ── [577 · §585] PUSH ALERTS THAT STOPPED ───────────────────────────────────────────────────────────────────────────────────────────────
+// B: a deliberate sign-out on a device where push was on keeps who it was on for and that device's id (kp_push_was), before _puSignedOut
+// forgets them. When THE SAME person next signs in here (_puWasCheck, from the sign-in's listeners), one notice offers to turn push on again:
+// "Turn on push alerts" runs the usual turn-on from that tap (the Alerts box opens on its settings) and removes the old id in the same write
+// (_puWasOld, _puOn); "Leave off" removes the old id. Either clears the memory. Not where push cannot work (the switch's own line says why).
+// C: the mail server writes alertFeed/{u}.pushLost when it removes a device the push service reports as gone (any cause). The staff page
+// already listens to that document (_paOnFeed); a pushLost newer than this device's mark (per person) shows one notice. The mark is set by its
+// OK, by a turn-on here, and by a B offer (it covers the same loss).
+let _puWasOld=''; // the old device id a B turn-on removes in its write
+let _puLost=0; // alertFeed's pushLost, as the listener brought it (ms; 0 = none)
+let _puNoteQ=[], _puNoteCur='', _puNoteTries=0; // the notices waiting, the one showing ('was' / 'lost' / ''), retries while another box shows
+function _puWasKeep(){
+  try{
+    if(!PUSH_VAPID_KEY) return;
+    let u=''; try{ u=String(localStorage.getItem('crna_kp_push_on')||''); }catch(_){ u=''; }
+    const id=_puStoredId();
+    if(u&&id) localStorage.setItem('crna_kp_push_was',JSON.stringify({u:u,id:id}));
+  }catch(_){}
+}
+function _puWasGet(){
+  try{ const v=JSON.parse(localStorage.getItem('crna_kp_push_was')||'null'); return (v&&typeof v.u==='string'&&v.u&&/^d[0-9a-f]{16}$/.test(String(v.id)))?{u:v.u,id:String(v.id)}:null; }catch(_){ return null; }
+}
+function _puWasClear(){ try{ localStorage.removeItem('crna_kp_push_was'); }catch(_){} }
+function _puWasCheck(me){
+  try{
+    if(!PUSH_VAPID_KEY||!me) return;
+    const w=_puWasGet(); if(!w||w.u!==me) return; // another person's memory stays for them
+    if(_puOnSaved(me)){ _puWasClear(); return; } // on again here already
+    const e=_puEnv();
+    if(_puState(e,null)!=='ok'||e.perm==='denied'){ _puWasClear(); return; } // push cannot work here
+    _puLostMark(me,Date.now()); // the loss this offer is about
+    _puNoteShow('was',me,w.id);
+  }catch(_){}
+}
+// C's mark: one stored map { <initials>: <ms> } under one fixed key (kp_push_lost), so each person on a shared device keeps their own.
+function _puLostAll(){ try{ const v=JSON.parse(localStorage.getItem('crna_kp_push_lost')||'{}'); return (v&&typeof v==='object'&&!Array.isArray(v))?v:{}; }catch(_){ return {}; } }
+function _puLostSeen(me){ const v=Number(_puLostAll()[me]); return isFinite(v)&&v>0?v:0; }
+function _puLostMark(me,t){ try{ if(!me) return; const a=_puLostAll(); a[me]=Math.max(Number(t)||0,_puLostSeen(me)); localStorage.setItem('crna_kp_push_lost',JSON.stringify(a)); }catch(_){} }
+function _puLostCheck(){
+  try{
+    if(!PUSH_VAPID_KEY) return;
+    const me=getCurrentUser(); if(!me||!(_puLost>0)) return;
+    if(_puLostSeen(me)>=_puLost) return;
+    if(_puNoteCur==='was'||_puNoteQ.some(x=>x.kind==='was')){ _puLostMark(me,_puLost); return; } // B covers it
+    if(_puNoteCur==='lost'||_puNoteQ.some(x=>x.kind==='lost')) return;
+    _puNoteShow('lost',me,_puLost);
+  }catch(_){}
+}
+function _puNoteShow(kind,me,arg){ _puNoteQ=_puNoteQ.filter(x=>x.kind!==kind); _puNoteQ.push({kind:kind,me:me,arg:arg}); _puNoteTries=0; _puNoteNext(); }
+// The next notice, when no other box shows (else again in 1.5 s, at most 2 minutes); never for a person no longer signed in.
+function _puNoteNext(){
+  try{
+    const m=document.getElementById('puNoteModal'); if(!m||_puNoteCur||!_puNoteQ.length) return;
+    if(document.querySelector('.modal.show')){ if(++_puNoteTries<=80) setTimeout(_puNoteNext,1500); return; }
+    const it=_puNoteQ.shift();
+    if(getCurrentUser()!==it.me) return _puNoteNext();
+    const T=document.getElementById('puNoteT'), M=document.getElementById('puNoteM'), Y=document.getElementById('puNoteYes'), N=document.getElementById('puNoteNo');
+    const close=()=>{ m.classList.remove('show'); _puNoteCur=''; };
+    _puNoteCur=it.kind;
+    if(it.kind==='was'){
+      T.textContent=PU_WAS_T; M.textContent=PU_WAS_M; Y.textContent=PU_WAS_YES; N.textContent=PU_WAS_NO; N.hidden=false;
+      Y.onclick=()=>{ close(); _puWasClear(); _puWasOld=it.arg; _puWasOn(); };
+      N.onclick=()=>{ close(); _puWasClear(); _puWasDrop(it.me,it.arg); _puNoteNext(); };
+    }else{
+      T.textContent=PU_LOST_T; M.textContent=PU_LOST_M; Y.textContent=PU_LOST_OK; N.textContent=''; N.hidden=true;
+      Y.onclick=()=>{ close(); _puLostMark(it.me,it.arg); _puNoteNext(); };
+      N.onclick=null;
+    }
+    m.classList.add('show');
+  }catch(_){ _puNoteCur=''; }
+}
+// B "Turn on push alerts": the Alerts box open on its settings, and the switch's own turn-on, all from this tap (the device's "Allow" is asked
+// only from a tap). The turn-on removes _puWasOld in its write.
+function _puWasOn(){
+  try{
+    if(typeof openAlertsBox==='function') openAlertsBox();
+    _alSetFold(true);
+    const B=_puBox; if(B&&B.open&&B.st==='ok'&&!B.busy&&!B.on) _puToggle();
+  }catch(_){}
+}
+// B "Leave off": the old device's entry removed from the person's own list (best effort; nothing waits for it).
+function _puWasDrop(me,id){
+  try{ if(!me||!/^d[0-9a-f]{16}$/.test(String(id))) return; const p=updateDoc(doc(db,'pushAlerts',me),{['devices.'+id]:deleteField()}); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch(_){}
 }
 // What this device is: an iPhone or iPad (an iPad can say "MacIntel" with a touch screen), opened from the Home Screen icon or not; whether it has
 // what push needs (a background worker, push, notifications); and what it allows (Notification.permission).
@@ -8271,6 +8358,7 @@ async function _puOn(){
       id=_puDevId(); drop=_puDrop(devs,id);
       const ch={[id]:{t:token,at:serverTimestamp()}};
       for(const k of drop) ch[k]=deleteField();
+      if(_puWasOld&&_puWasOld!==id&&!(_puWasOld in ch)) ch[_puWasOld]=deleteField(); // [577 · §585] B: the device's old entry, after a sign-out
       const p=setDoc(doc(db,'pushAlerts',user),{devices:ch},{merge:true});
       try{ await _awaitWrite(p); res='on'; }
       catch(e){ if(e&&e.code==='write-deadline') res='late'; else throw e; }
@@ -8280,6 +8368,7 @@ async function _puOn(){
   B.busy=false;
   if(res==='on'||res==='late'){
     B.on=true; _puOnSave(user); // [550 · §548]
+    _puWasOld=''; _puLostMark(user,Date.now()); // [577 · §585] B done; C: a loss before this turn-on is not this device's to tell
     try{ const d=Object.assign({},B.devs||{}); for(const k of drop) delete d[k]; d[id]={t:'',at:null}; B.devs=d; }catch(_){}
     if(res==='late') _alToast(AL_LATE);
   }
@@ -8331,6 +8420,8 @@ function _puForgetWait(p){
 // (no push library, no network). Never throws, never waited for: nothing here can delay or stop the sign-out or the next sign-in.
 function _puSignedOut(){
   try{
+    _puWasKeep(); // [577 · §585] B: who push was on for here, and this device's id — before both are forgotten
+    try{ _puNoteQ=[]; _puWasOld=''; _puLost=0; const _pm=document.getElementById('puNoteModal'); if(_pm) _pm.classList.remove('show'); _puNoteCur=''; }catch(_){} // [577] no notice outlives the sign-in
     if(PUSH_VAPID_KEY) _puOnSave(''); // [550 · §548] the remembered position forgotten with the sign-in
     if(!PUSH_VAPID_KEY||!_puStoredId()) return;
     _puDevSave('');
@@ -8358,8 +8449,9 @@ var _paList=[], _paBoxSeen=0, _paN=0, _paFeed=[], _paSeenAt=0, _paMe='', _paPend
 var _paFeedIn=false, _paSeenIn=false; // [563] each listener has answered since sign-in (the Alerts box never opens on half the picture)
 // The listeners' arrivals: the feed's items, and "viewed up to" (0 when none).
 function _paOnFeed(snap){
-  let it=[]; try{ const d=(snap&&snap.exists())?snap.data():null; it=(d&&Array.isArray(d.items))?d.items:[]; }catch(_){ it=[]; }
+  let it=[]; try{ const d=(snap&&snap.exists())?snap.data():null; it=(d&&Array.isArray(d.items))?d.items:[]; _puLost=(d&&typeof d.pushLost==='number'&&isFinite(d.pushLost))?d.pushLost:0; }catch(_){ it=[]; } // [577 · §585] C: pushLost
   _paFeed=it; _paFeedIn=true; _paSync(); // [563] _paFeedIn
+  if(typeof _puLostCheck==='function') _puLostCheck(); // [577 · §585] C
 }
 function _paOnSeen(snap){
   let v=0; try{ const d=(snap&&snap.exists())?snap.data():null; v=(d&&typeof d.at==='number'&&isFinite(d.at))?d.at:0; }catch(_){ v=0; }
@@ -9252,7 +9344,7 @@ function _subscribeSensitiveOnce(){
   _sensitiveUnsubs.push(onSnapshot(loginEmailsRef, snap=>{ loginEmailsData=snap.exists()?snap.data():{}; }));
   _sensitiveUnsubs.push(onSnapshot(emailsRef, snap=>{ emailsData=snap.exists()?snap.data():{}; _emailsReady=true; _emLoadedOk=true; _kpModalSync(); if(typeof _updateSignInBtnState==='function') _updateSignInBtnState(); if(typeof _alKpLive==='function') _alKpLive(); /* [399 · §305] KP §2: the KP e-mail row repaints while the E-mail alerts box is open */ })); // [build 139 · KPFIX] flag + late-arrival modal sync
   { const _me=(typeof resolveByEmail==='function'&&auth.currentUser&&auth.currentUser.email)?resolveByEmail(auth.currentUser.email):''; // [554] Recent alerts: the person's feed and "viewed up to" (alertFeed/{me}, alertSeen/{me})
-    if(_me&&typeof _paOnFeed==='function'){ _paMe=_me; _sensitiveUnsubs.push(onSnapshot(doc(db,'alertFeed',_me), snap=>_paOnFeed(snap), ()=>{})); _sensitiveUnsubs.push(onSnapshot(doc(db,'alertSeen',_me), snap=>_paOnSeen(snap), ()=>{})); } } // [554]
+    if(_me&&typeof _paOnFeed==='function'){ _paMe=_me; _sensitiveUnsubs.push(onSnapshot(doc(db,'alertFeed',_me), snap=>_paOnFeed(snap), ()=>{})); _sensitiveUnsubs.push(onSnapshot(doc(db,'alertSeen',_me), snap=>_paOnSeen(snap), ()=>{})); } if(_me&&typeof _puWasCheck==='function') _puWasCheck(_me); } // [554] · [577 · §585] B: the same person back on this device
   if(typeof alertPrefsRef!=='undefined') _sensitiveUnsubs.push(onSnapshot(alertPrefsRef, snap=>{ alertPrefsData=snap.exists()?(snap.data()||{}):{}; _alLoaded=true; if(typeof _alOnPrefs==='function') _alOnPrefs(); })); // [220 · §288 · plan §3e] the alert choices, beside the address books: ONE listener, no read per e-mail (typeof = sandbox convention)
   // [build 151 · FB-5 stage 2] Board data — moved here from module load. Same one-shot
   // latch, same teardown. See the note at the old attach site for why each is safe.
@@ -9927,7 +10019,7 @@ ${bullets([
   // [280 · §564] the alert lines, their own part after UNDERSTANDING OUTCOMES, as on the page — but not the e-mail alerts line
   // (his 12:27 PM "1": Rules & Reminders only; this e-mail's enrollment part at the top already lists every e-mail)
   `Week out of reach? Use “Notify if a week opens up” in the ☰ menu → Alerts with the bid you'd place. If that bid could later win or be under review, you'll be e-mailed and the timer restarts so you have time to bid. Lasts until the phase ends.`, // [221 / 385 · §292] the get-in rule line, as ruled (10:26 AM) · [229 / 393 · §297] item 212 · [399 · §306] L5 "timer"
-  `Push alerts: each person turns them on from the menu, on each device. Every e-mail from the auction also comes as a push alert on those devices.` // [547 · push] the push alerts rule, word for word as on the page (Rules & Reminders, #rulePush)
+  `Push alerts: each person turns them on from the menu, on each device. Every e-mail from the auction also comes as a push alert on those devices. Signing out turns them off on that device, and signing back in there offers to turn them on again; if they stop on a device for another reason, the site says so at the next visit.` // [547 · push] the push alerts rule, word for word as on the page (Rules & Reminders, #rulePush)
 ])}
 
 Happy bidding!`;
@@ -10107,6 +10199,14 @@ document.addEventListener("keydown",e=>{
       <button class="btn-secondary" id="moveCancel" onclick="closeMoveBox()">Cancel</button>
       <button class="btn-primary" id="moveGo" onclick="confirmMove()" disabled style="display:none">Move bid</button>
     </div>
+  </div>
+</div>
+<!-- [577 · §585] Push alerts that stopped: B (after signing back in on this device) and C (any device's push stopped), painted by _puNoteNext. -->
+<div id="puNoteModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="puNoteT" aria-describedby="puNoteM">
+  <div class="modal-content" style="max-width:380px">
+    <h2 class="modal-title" id="puNoteT"></h2>
+    <p id="puNoteM" style="color:#1f2329;line-height:1.5;margin:6px 0 16px;font-size:.95rem"></p>
+    <div class="modal-buttons"><button type="button" class="btn-secondary" id="puNoteNo"></button><button type="button" class="btn-primary" id="puNoteYes"></button></div>
   </div>
 </div>
 <div id="confirmModal" class="modal">
