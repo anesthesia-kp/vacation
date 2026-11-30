@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 457;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 458;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -2626,7 +2626,7 @@ function _resOnOutbox(){
     if(!(phasesData.completedPhases||{})[ph]||(phasesData.resultsSent||{})[ph]||(w&&w.aid&&((typeof _moAid==='function')?_moAid():null)!==w.aid)){ delete _resSending[k]; _resToastOff(); continue; }
     const rs=_resState(ph);
     if(rs.waiting>0||!_outPressSettled(w)||!(typeof _moArrived!=='undefined'&&_moArrived)){
-      const line=phaseName(ph)+' results: '+rs.sent+' of '+rs.total+' sent. This page can close — they keep sending.'; // W11
+      const line=phaseName(ph)+' results: '+rs.sent+' of '+rs.total+' sent. This page can close: the e-mails keep sending, and the results publish once all are sent and an admin page is open.'; // W11 · [578 · §587 Q1 A]
       if(line!==_resLastLine){ _resLastLine=line; toast(line,'ok',true); }
       continue;
     }
@@ -2644,7 +2644,7 @@ function _resOnOutbox(){
 async function _resPublish(ph,rs){
   _resPublishing=true;
   try{ await _publishPhaseResults({resultsSent:{...(phasesData.resultsSent||{}),[ph]:Date.now()}},ph); } // THIS phase only (AMENDMENT-3 §3.3)
-  catch(e){ toast(phaseName(ph)+' e-mails sent, but publishing the results FAILED ('+(e?.message||e)+'). Click Send again to finish publishing.','err'); return false; }
+  catch(e){ toast(phaseName(ph)+' e-mails sent, but publishing the results FAILED ('+(e?.message||e)+'). Press Publish '+phaseName(ph)+' results on the dashboard to try again.','err'); return false; } // [578 · §587 Q3 A]
   finally{ _resPublishing=false; }
   toast(_resSentLine(ph,rs),'ok'); // W12
   return true;
@@ -2663,10 +2663,39 @@ window.publishPhaseResultsNow=function(ph){
   }
   return _resPublish(ph,rs);
 };
+// [578 · §587 · B] Any admin page publishes a completed phase's results by itself once every expected results e-mail shows sent: the same
+// checks as the dashboard's Publish press (publishPhaseResultsNow), made quietly (no explanation while the page is still loading). The page
+// that pressed Send keeps its own path (_resOnOutbox). Once per phase per auction per page load: a failed publish shows its error and leaves
+// the Publish button for a press. Just before publishing, the server's phases document is read: a phase another page has published is left alone.
+const _resAutoDone={};
+let _resAutoT=null, _resAutoBusy=false;
+function _resAuto(){
+  if(_resAutoBusy||_resPublishing||window._resultsSendInFlight) return;
+  if(!_phasesReady) return;
+  const cur=Number(phasesData.currentPhase||1);
+  if(!(phasesData.completedPhases||{})[cur]||(phasesData.resultsSent||{})[cur]||_resSending[cur]) return;
+  if(!(typeof _moArrived!=='undefined'&&_moArrived)) return;
+  if(!_feedsAllArrived()){ if(!_resAutoT) _resAutoT=setTimeout(()=>{ _resAutoT=null; _resAuto(); },2000); return; }
+  const key=String(((typeof _moAid==='function')?_moAid():'')||'')+':'+cur;
+  if(_resAutoDone[key]) return;
+  const rs=_resState(cur);
+  if(!rs.any||!rs.allSent) return;
+  _resAutoDone[key]=true; _resAutoBusy=true;
+  (async()=>{
+    try{
+      if(typeof getDocFromServer==='function'){ const s=await getDocFromServer(phasesRef); const d=s.exists()?(s.data()||{}):{}; if((d.resultsSent||{})[cur]) return; }
+      if(Number(phasesData.currentPhase||1)!==cur||(phasesData.resultsSent||{})[cur]||_resSending[cur]||_resPublishing||window._resultsSendInFlight) return;
+      const rs2=_resState(cur); if(!rs2.any||!rs2.allSent) return;
+      await _resPublish(cur,rs2);
+    }catch(e){ toast(phaseName(cur)+' e-mails sent, but publishing the results FAILED ('+(e?.message||e)+'). Press Publish '+phaseName(cur)+' results on the dashboard to try again.','err'); }
+    finally{ _resAutoBusy=false; try{ renderNextStep(); }catch(_){} }
+  })();
+}
 onSnapshot(phaseStagingRef, snap=>{
   _stagedCompletedPhases=snap.exists()?(snap.data().pendingPhaseSnapshots||{}):{};
   _mergeCompletedPhasesView();
   refreshAll(); // staged snapshots drive the phase workflow (complete/send gates)
+  if(typeof _resAuto==='function'){ try{ _resAuto(); }catch(e){ console.warn('_resAuto',e); } } // [578 · §587 · B]
 });
 onSnapshot(adminRef,    snap=>{ adminSettings=snap.exists()?snap.data():{}; _acCheckRemote(adminSettings); _rbOnSnap(); syncControls(); refreshAll(); }); // [build 265 · B5] config check · [build 268 · GATE] stale-build gate + ratchet
 onSnapshot(timerRef,    snap=>{ timerData=snap.exists()?snap.data():{enabled:false,lastChange:null}; _lmTimerIn=true; _lmTimerExists=snap.exists(); _syncLockMirror(); /* [408 · F1] the rules' copy of the locks */ syncTimer(); startTick(); if(typeof _autoCloseOnExpiry==='function') _autoCloseOnExpiry(); refreshAll(); });
@@ -2696,7 +2725,7 @@ onSnapshot(usernamesRef,snap=>{ usernamesData=snap.exists()?snap.data():{}; cons
 onSnapshot(approvalsRef, snap=>{ approvalsData=normalizeWkArrayMap(snap.exists()?snap.data():{}); _approvalsReady=true; refreshAll(); });
 // (Removed a duplicate emails listener here — emailsDataAdmin is now kept in sync
 // inside the single emails listener above, mirroring the loginEmails pattern.)
-onSnapshot(phasesRef,   snap=>{ _phasesReady=true; phasesData=snap.exists()?snap.data():{currentPhase:1,completedPhases:{},phaseHistory:{}}; _publishedCompletedPhases=phasesData.completedPhases||{}; _mergeCompletedPhasesView(); if(typeof renderPushAlerts==='function') renderPushAlerts(); /* [384 · §288] a new phase lapses get-in alerts · [568 · §578] the Alerts table */ refreshAll(); if(typeof _moAidChanged==='function') _moAidChanged(); /* [401 · §317] the outbox view follows the auction's mail id */ }); // [H6] keep the staged+published merged view
+onSnapshot(phasesRef,   snap=>{ _phasesReady=true; phasesData=snap.exists()?snap.data():{currentPhase:1,completedPhases:{},phaseHistory:{}}; _publishedCompletedPhases=phasesData.completedPhases||{}; _mergeCompletedPhasesView(); if(typeof renderPushAlerts==='function') renderPushAlerts(); /* [384 · §288] a new phase lapses get-in alerts · [568 · §578] the Alerts table */ refreshAll(); if(typeof _moAidChanged==='function') _moAidChanged(); /* [401 · §317] the outbox view follows the auction's mail id */ if(typeof _resAuto==='function'){ try{ _resAuto(); }catch(e){ console.warn('_resAuto',e); } } /* [578 · §587 · B] */ }); // [H6] keep the staged+published merged view
 onSnapshot(deniedRef,   snap=>{ deniedData=normalizeWkArrayMap(snap.exists()?snap.data():{}); _deniedReady=true; refreshAll(); });
 onSnapshot(bidPhaseRef, snap=>{ bidPhaseData=normalizeUserWkMap(snap.exists()?snap.data():{}); refreshAll(); }); // L-1: bid-phase tag changes must refresh dependent views (pending counts, projections, complete-phase gate)
 onSnapshot(slotsRef,    snap=>{ slotsData=snap.exists()?snap.data():{}; _slotsReady=true; refreshAll(); });
@@ -2807,6 +2836,7 @@ function _moOnChange(){
   let sig=_moArrived?'1':'0'; _moDocs.forEach((d,id)=>{ sig+='|'+id+':'+(d.st||'')+(d.q===true?'q':''); });
   if(sig!==_moSig){ _moSig=sig; try{ refreshAll(); }catch(_){} }
   if(typeof _resOnOutbox==='function'){ try{ _resOnOutbox(); }catch(e){ console.warn('_resOnOutbox',e); } }
+  if(typeof _resAuto==='function'){ try{ _resAuto(); }catch(e){ console.warn('_resAuto',e); } } // [578 · §587 · B] any admin page publishes once all are sent
   if(typeof _msgOnOutbox==='function'){ try{ _msgOnOutbox(); }catch(e){ console.warn('_msgOnOutbox',e); } }
 }
 // Called at every admin sign-in: a view stopped by a sign-out starts again (the phases listener does not fire again on a sign-in).
@@ -9333,14 +9363,14 @@ function _cumCap(phase){
 // [429 · O7] The cap line of the welcome e-mail and of Rules 1.8: one line, the cap sentence (twin of the staff page) and the count line; no cap: none.
 function cumulativeCapEmailText(){ const s=capSentence(_savedCapsObj()); return s?s+' '+COUNT_LINE:''; }
 // [384 · §288 · plan §11f item 2 / §11g] The competition-week rule line of the welcome e-mail: the words both rule sets share, word for word the
-// staff page's RULE_NOWEAKEN (twin); under Strict the welcome e-mail adds the Strict line straight below it (_ruleCompSetText), as the staff page does.
+// staff page's RULE_NOWEAKEN (twin); the welcome e-mail adds the rule-set line straight below it (_ruleCompSetText), as the staff page does.
 const RULE_NOWEAKEN='On a competition week, a new bid must match or beat the weakest winning or under-review bid, and you can only weaken your bid (re-bids included) if it would still win and is no lower than the lowest other winning bid. If everyone leaves, a new bid must match or beat the last bid that was there.'; // [228 / 392 · §297] item 199
 function _ruleNoWeakenText(){ return RULE_NOWEAKEN; }
-// [384 · §288 · plan §11g] The line straight below the competition-week rule: Strict only, no rule-set name shown (his words: "users don't need
-// that information… standard doesn't need any line at all"). n = the Strict level (adminSettings.strictThreshold), null = every numbered bid.
+// [384 · §288 · plan §11g · 578 · §586] The line straight below the competition-week rule, one for each rule set, no rule-set name shown (rule 28):
+// under Loose the removal line, under Strict the hold. n = the Strict level (adminSettings.strictThreshold), null = every numbered bid.
 // TWIN: byte-identical on both pages (staff _ruleCompSetText / admin _ruleCompSetText feed it).
 function _ruleCompSetLine(strict,n){
-  if(!strict) return '';
+  if(!strict) return "You can remove any of your bids while bidding is open.";
   // [228 / 392 · §297] §B item 3: with NP off in every phase the line names no NP bids; NP on in any phase: as before (typeof = sandbox convention).
   if(n===null||n===undefined) return "A winning bid on a competition week can't be removed — only moved, to a week where another bid knocked you out of winning, and once moved it can't be lowered there. "+((typeof _npAnyPhase!=='function'||_npAnyPhase())?"Tied, under-review, losing and NP bids":"Tied, under-review and losing bids")+" can be removed at any time.";
   return "A winning bid of "+n+" or stronger on a competition week can't be removed — only moved, to a week where another bid knocked you out of winning, and once moved it can't be lowered there. Any other bid there can be removed at any time.";
@@ -9387,7 +9417,7 @@ ${bullets([
   `To swap bids between two of your weeks, use ✎ Edit, then ⇄ Swap bids.`, // [361 · §257] word for word as on the staff page
   `A week becomes a “Competition week” once the people bidding on it at the same time have a greater combined FTE than it has available. It remains one for the rest of the phase.`, // [434 · §523 · A2] · [393 · §297] item 198 · [358 · §251] the welcome e-mail carries every rule (owner, 7 Oct 2026) - the two competition lines, word for word as on the page
   ((typeof _ruleNoWeakenText==='function')?_ruleNoWeakenText():`On a competition week, a new bid must match or beat the weakest winning or under-review bid, and you can only weaken your bid (re-bids included) if it would still win and is no lower than the lowest other winning bid. If everyone leaves, a new bid must match or beat the last bid that was there.`), // [380 · §282] · [384 · §288] the words both rule sets share (plan §11f item 2; the fallback is for test sandboxes)
-  ...((typeof _ruleCompSetText==='function')?[_ruleCompSetText()].filter(Boolean):[]), // [384 · §288] straight below it: the Strict line, Strict only — under Standard no line at all (plan §11g); word for word as on the page
+  ...((typeof _ruleCompSetText==='function')?[_ruleCompSetText()].filter(Boolean):[]), // [384 · §288 · 578 · §586] straight below it: the rule-set line (plan §11g), word for word as on the page
   ...bfRulesBullets(),
   ...((typeof adminSettings!=='undefined'&&adminSettings&&adminSettings.blindedBidding===true)?[`Bidder names are hidden: only your own bids show initials.`]:[]), // [365 · §261] only while the Blinded bidding switch is on; word for word as on the staff page
   ...((typeof adminSettings!=='undefined'&&adminSettings&&adminSettings.splitWeeksOn===true)?[splitRuleLine()]:[]), // [430 · §486 D10] only while split weeks are on; word for word as on the staff page
@@ -17285,7 +17315,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"5.6","kind":"new","html":"<b>The moved mark.<\/b> On the week it moved to, a moved bid cannot be lowered for the rest of the phase or round. It can be raised, or moved again."},
 {"n":"5.7","kind":"new","html":"A held bid may still be lowered by the going-down rule. Once it is weaker than the Strict level it is not held, and can be removed."},
 {"n":"5.8","kind":"new","html":"The admin can always remove a bid. Edit Selections warns when the bid is one Strict holds."},
-{"n":"5.9","kind":"new","html":"Staff never see the words Strict or Loose. Under Strict they see one extra rule line (below); under Loose, none."},
+{"n":"5.9","kind":"new","html":"Staff never see the words Strict or Loose. Under Loose they see one extra rule line: “You can remove any of your bids while bidding is open.” Under Strict they see one extra rule line (below)."},
 {"n":"5.10","kind":"live","html":"Under Loose (the default) staff see no line. Under Strict, every numbered bid, they see:","label":"The Strict line staff see","whenEmpty":"(Loose: no line.)"},
 {"n":"5.11","kind":"new","html":"<span class=\"ex\"><b>Example G — which bids are held<\/b><br>Competition week, capacity 2.0: AF 2 Winning, BB 5 Winning, CC 7 Losing.<br>Strict, every numbered bid: AF and BB held; CC not. Strict, 3 or stronger: AF held; BB (5) removable.<br>A tie under Strict (AF 3, BB 3 on a 1.0 week): both Under Review (tie), neither held.<\/span>"},
 {"n":"5.12","kind":"new","html":"<span class=\"ex\"><b>Example H — a move<\/b><br>Strict, every numbered bid. Weeks X and Y, capacity 1.0 each. AF 3 on X (Winning), BB 6 on X. AF 5 on Y was Winning until CC bid 4 there.<br>AF removes 3 from X: refused (held). AF may move it to Y only. After the move: BB Winning on X; AF 3 Winning on Y, CC Losing.<br>On Y, AF 3 → 4: refused (moved mark). AF 3 → 1: allowed.<\/span>"},
@@ -17331,7 +17361,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"6.37","kind":"new","html":"In split wording, staff see the other person's full name in sentences and their initials in short labels (\"Waiting for CD\", \"Bidder: CD\"), and themselves as \"you\"; the bidder shows as \"Bidder: &lt;initials&gt;\" or \"Bidder: you\"."},
 {"n":"6.38","kind":"new","html":"Only the two people in a split and the admin see which days it covers. Someone proposing a split to a person who already has half of that week is told which half that person can take."},
 {"n":"6.39","kind":"new","html":"On Approvals/Denials and Under Review, each week's header shows Capacity, Winning (projected winners not denied, earlier winners and this phase's approvals) and Remaining."},
-{"n":"6.40","kind":"new","html":"While Global Lock is on, splits can't be proposed, accepted, ended or kept."}
+{"n":"6.40","kind":"new","html":"While Global Lock is on, splits can't be proposed, accepted, ended or kept."},
+{"n":"6.41","kind":"new","html":"Once every results e-mail of a phase is sent, an open admin page publishes the results, and staff see them on the site. If no admin page is open then, the next one to open publishes them."}
 ]},
 {n:"7",title:"What staff see",items:[
 {"n":"7.1","kind":"new","html":"Staff read this list in Rules &amp; Reminders (☰ menu) and in their welcome e-mail. It follows the settings."},
