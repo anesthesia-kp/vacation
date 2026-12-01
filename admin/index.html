@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 460;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 461;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -211,6 +211,7 @@ tbody tr:hover td{background:rgba(255,255,255,.02)}
 /* [387 · §294, 26 Oct 2026] his "2-yes,3-yes": the admin table boxes rounded like the cards, and the Change Log as a white table */
 .tbl-box{background:var(--rd-surface);border-radius:20px;box-shadow:0 1px 2px color-mix(in srgb,var(--rd-shade) 8%,transparent),0 12px 30px -12px color-mix(in srgb,var(--rd-shade) 20%,transparent)}
 .st-head{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;margin:0 0 8px}.st-title{font-size:15px;font-weight:700;color:var(--t1)}.st-avg{font-size:12.5px;color:var(--t2)}.st-ctl{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap} /* [580 · §637] the Stats page */
+.st-box{overflow:auto;max-height:70vh}#panel-stats thead th{position:sticky;top:0;z-index:1}#stWeeks td:nth-child(2){white-space:nowrap} /* [581 · §639] one report's box scrolls; its column headings stay in view; a date never breaks */
 @media (max-width:560px){#panel-stats table{min-width:0}#panel-stats thead th{padding:6px 5px;letter-spacing:0}#panel-stats tbody td{padding:6px 5px}} /* [580 · §637, his §636 'closer together on the phone'] the tables fit a phone, no sideways scroll */
 .tbl-box.tbl-in{border:1px solid var(--rd-line);border-radius:12px;box-shadow:none}
 .cl-head{display:grid;grid-template-columns:90px 200px 1fr;gap:12px;background:var(--rd-tint);color:var(--rd-muted);padding:8px 12px;font-size:10px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;border-bottom:1px solid var(--rd-line)}
@@ -1068,16 +1069,21 @@ thead th{color:var(--t2)}
     <!-- STATS [580 · §637–§638] — read only; renderStatsPage draws it when the page opens (nav) and on every update while it is shown (refreshAll). -->
     <div class="panel" id="panel-stats">
       <div class="page-head"><div class="page-title">Stats</div><div class="page-sub" id="stDef"></div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        <button class="btn" style="background:rgba(31,35,41,.15);color:var(--blue);border:1px solid rgba(31,35,41,.3)" onclick="exportStats('pdf')">Export PDF</button>
-        <button class="btn" style="background:rgba(54,105,74,.15);color:var(--green);border:1px solid rgba(54,105,74,.3)" onclick="exportStats('xlsx')">Export Excel</button>
+      <div id="stTabs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px"><!-- [581 · §639] one report at a time, picked here -->
+        <button class="btn btn-primary" data-st="people" aria-pressed="true" onclick="setStatsReport('people')">People</button>
+        <button class="btn" data-st="weeks" aria-pressed="false" onclick="setStatsReport('weeks')">Weeks</button>
+        <button class="btn" data-st="phases" aria-pressed="false" onclick="setStatsReport('phases')">By phase</button>
+        <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" style="background:rgba(31,35,41,.15);color:var(--blue);border:1px solid rgba(31,35,41,.3)" onclick="exportStats('pdf')">Export PDF</button>
+          <button class="btn" style="background:rgba(54,105,74,.15);color:var(--green);border:1px solid rgba(54,105,74,.3)" onclick="exportStats('xlsx')">Export Excel</button>
+        </span>
       </div>
-      <div class="st-head" id="stPeopleHead"></div>
-      <div class="tbl-box" style="overflow-x:auto;max-height:640px;overflow-y:auto;margin-bottom:20px"><table id="stPeople"></table></div>
-      <div class="st-head" id="stWeeksHead"></div>
-      <div class="tbl-box" style="overflow-x:auto;max-height:640px;overflow-y:auto;margin-bottom:20px"><table id="stWeeks"></table></div>
-      <div class="st-head"><div class="st-title">Average winning bid by phase</div></div>
-      <div class="tbl-box" style="overflow-x:auto"><table id="stPhases"></table></div>
+      <div id="stRepPeople"><div class="st-head" id="stPeopleHead"></div>
+      <div class="tbl-box st-box"><table id="stPeople"></table></div></div>
+      <div id="stRepWeeks" style="display:none"><div class="st-head" id="stWeeksHead"></div>
+      <div class="tbl-box st-box"><table id="stWeeks"></table></div></div>
+      <div id="stRepPhases" style="display:none"><div class="st-head"><div class="st-title">Average winning bid by phase</div></div>
+      <div class="tbl-box st-box"><table id="stPhases"></table></div></div>
     </div>
 
     <!-- INSIGHTS [396 · §299] — the Dashboard's Auction Insights card, whole: Struggling Users, the Fair Play Monitor, Bid activity /
@@ -10939,20 +10945,24 @@ function renderCapacityPage(){
 }
 window.renderCapacityPage=renderCapacityPage;
 
-// ── Stats page [580 · §637–§638] — read only: the auction so far, in three tables (People, Weeks, Average winning bid by phase).
+// ── Stats page [580 · §637–§638; 581 · §639] — read only: the auction so far, in three reports (People, Weeks, Average winning bid by phase),
+// one on screen at a time, picked by the buttons at the top (581, his "only 1 report viewable at a time"); the page opens on People.
 // Every figure is read from what the page already holds (the completed phases' frozen approvals and bids, this phase's approvals and
 // bids, the splits, the change log and its archive, Users, FTE): no listener, no read and no write of its own. Wins are APPROVED wins
 // only (the Capacity page's rule, B4 / §192): a win is counted once, in the earliest phase whose approvals hold it. A split week counts
 // each person's share (_splitShareT, the bid cap's rule, Rules 2.25); its partner is one of the week's people. A week's "cost" is the
 // average WINNING bid (§637): a combination counts as its strongest number, NP is not averaged, a bid an old archive did not keep is
-// left out. Bidders = everyone who ever placed a bid on the week (§637, his pick): the four bid actions in the change log and its
+// left out. # of People Interested = everyone who ever placed a bid on the week (§637, his pick): the four bid actions in the change log and its
 // archive, plus every bid in each completed phase's record and this phase's bids. Bid numbers left: "Current" is User Bids' own count
 // (adminBidPoolInfo); "After Phase N" = the numbers not won by the end of Phase N and not withheld then (§637). The sorts and the
-// "Bid numbers left" choice are never stored: each reload opens on initials, calendar order and Current. Drawn when the page opens (nav)
+// "Bid numbers left" choice and the report shown are never stored: each reload opens on People, sorted by weeks taken (581, his pick),
+// calendar order and Current. NP bids placed (581 · §639, his "NP bids still standing"): each NP bid that stood at a finished phase's end,
+// counted in its own phase (a bid carried from an earlier phase is that phase's, inEarlierSnapshot), plus this phase's live NP bids. Drawn when the page opens (nav)
 // and on every update while it is shown (refreshAll); hidden, it costs nothing. Every name and label is escaped.
-const STATS_DEF_TEXT="Counts approved wins: every finished phase and round, plus this phase's approvals. Bids not yet approved are not counted, except under Bidders (everyone who ever placed a bid on the week) and in Bid numbers left (Current counts live bids, as User Bids does).";
-let _stPeopleSort='init', _stWeeksSort='cal', _stLeftAfter='cur';
-window.setStatsSort=function(t,k){ if(t==='people') _stPeopleSort=(k==='taken')?'taken':'init'; else _stWeeksSort=(k==='cost')?'cost':'cal'; renderStatsPage(); };
+const STATS_DEF_TEXT="Counts approved wins: every finished phase and round, plus this phase's approvals. Bids not yet approved are not counted, except in NP bids placed, Bid numbers left (Current counts live bids, as User Bids does) and # of People Interested (everyone who ever placed a bid on the week).";
+let _stPeopleSort='taken', _stWeeksSort='cal', _stLeftAfter='cur', _stReport='people';
+window.setStatsReport=function(k){ _stReport=(k==='weeks'||k==='phases')?k:'people'; renderStatsPage(); };
+window.setStatsSort=function(t,k){ if(t==='people') _stPeopleSort=(k==='init')?'init':'taken'; else _stWeeksSort=(k==='cost')?'cost':'cal'; renderStatsPage(); };
 window.setStatsLeftAfter=function(v){ _stLeftAfter=String(v==null?'cur':v); renderStatsPage(); };
 function _statsBidVal(p){
   if(p==='NP') return 'NP';
@@ -11015,6 +11025,17 @@ function _statsLeft(u,after){
   const held=new Set(_adminHeldNums(u).filter(function(n){ const at=Number((h[String(n)]||{}).at)||0; return !end||!at||at<=end; }));
   return bidNumList().filter(function(n){ return !won.has(n)&&!held.has(n); }).length;
 }
+function _statsNpPlaced(){
+  const cp=phasesData.completedPhases||{}, cur=Number(phasesData.currentPhase||1), seen=new Set(), out={};
+  const inYear=new Set(mondays.map(function(d){ return dateKey(d); }));
+  const add=function(u,ph,wk){ if(!inYear.has(wk)) return; const k=u+'\n'+ph+'\n'+wk; if(seen.has(k)) return; seen.add(k); out[u]=(out[u]||0)+1; };
+  Object.keys(cp).map(Number).filter(function(n){ return Number.isFinite(n); }).forEach(function(ph){
+    const s=(cp[ph]||{}).schedule||{};
+    Object.keys(s).forEach(function(u){ const b=s[u]||{}; Object.keys(b).forEach(function(wk){ if(b[wk]==='NP'&&!inEarlierSnapshot(cp,ph,u,wk,b[wk])) add(u,ph,wk); }); });
+  });
+  Object.keys(scheduleData||{}).forEach(function(u){ const b=scheduleData[u]||{}; Object.keys(b).forEach(function(wk){ if(b[wk]==='NP'&&isCurrentPhaseBidAdmin(u,wk)) add(u,cur,wk); }); });
+  return out;
+}
 function _statsAvg(ws){
   const nums=[]; let np=0;
   ws.forEach(function(w){ const v=_statsBidVal(w.val); if(v==='NP') np++; else if(v!==null) nums.push(v); });
@@ -11037,9 +11058,9 @@ function _statsPeopleRows(wins,after){
     if(w.sp){ const tb=_splitShareT(w.sp,w.u); addT(takenT,w.u,tb); addT(takenT,w.sp.p,_splitShareT(w.sp,w.sp.p)); if(isNP) addT(npT,w.u,tb); }
     else { addT(takenT,w.u,10); if(isNP) addT(npT,w.u,10); }
   });
-  const aft=(after==null)?_stLeftAfter:after;
+  const aft=(after==null)?_stLeftAfter:after, npP=_statsNpPlaced();
   return [...(names||[])].sort().map(function(u){
-    return {u:u,name:(typeof usernamesData!=='undefined'&&usernamesData&&usernamesData[u])||'',takenT:takenT[u]||0,npT:npT[u]||0,left:_statsLeft(u,aft)};
+    return {u:u,name:(typeof usernamesData!=='undefined'&&usernamesData&&usernamesData[u])||'',takenT:takenT[u]||0,npT:npT[u]||0,npPlaced:npP[u]||0,left:_statsLeft(u,aft)};
   });
 }
 function _statsPhaseRows(wins){
@@ -11060,7 +11081,7 @@ function _statsModel(){
   const perPerson=n?Math.round(totT/n)/10:0, perFte=fte>0?Math.round(totT/fte)/10:0;
   const allAvg=_statsAvg(wins);
   const leftOpts=[['cur','Current']].concat(Object.keys(cp).map(Number).filter(function(x){ return Number.isFinite(x); }).sort(function(a,b){ return a-b; }).map(function(ph){ return [String(ph),'After '+phaseName(ph)]; }));
-  return {people:people,weeks:weeks,phases:_statsPhaseRows(wins),n:n,perPerson:perPerson,perFte:perFte,allAvg:allAvg,top:bidNumList().length,npOn:_npAnyPhase()||people.some(function(p){ return p.npT>0; }),after:String(after),leftOpts:leftOpts,
+  return {people:people,weeks:weeks,phases:_statsPhaseRows(wins),n:n,perPerson:perPerson,perFte:perFte,allAvg:allAvg,top:bidNumList().length,npOn:_npAnyPhase()||people.some(function(p){ return p.npT>0||p.npPlaced>0; }),after:String(after),leftOpts:leftOpts,
     leftLabel:(leftOpts.find(function(o){ return o[0]===String(after); })||['cur','Current'])[1]};
 }
 function _statsAvgLine(m){ return 'Average: '+m.perPerson+' weeks per person · '+m.perFte+' per 1.0 FTE ('+m.n+' '+(m.n===1?'person':'people')+')'; }
@@ -11068,38 +11089,43 @@ function renderStatsPage(){
   const pt=document.getElementById('stPeople'), wt=document.getElementById('stWeeks'), ft=document.getElementById('stPhases');
   if(!pt||!wt||!ft) return;
   const df=document.getElementById('stDef'); if(df) df.textContent=STATS_DEF_TEXT;
+  [['people','stRepPeople'],['weeks','stRepWeeks'],['phases','stRepPhases']].forEach(function(r){
+    const d=document.getElementById(r[1]); if(d) d.style.display=(_stReport===r[0])?'':'none';
+    const b=document.querySelector?document.querySelector('#stTabs [data-st="'+r[0]+'"]'):null;
+    if(b){ b.classList.toggle('btn-primary',_stReport===r[0]); b.setAttribute('aria-pressed',_stReport===r[0]?'true':'false'); }
+  });
   const m=_statsModel();
   const sel=function(on,opts,cur){ return '<select class="sel" style="font-size:12px;padding:3px 6px" onchange="'+on+'">'+opts.map(function(o){ return '<option value="'+esc(o[0])+'"'+(o[0]===cur?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>'; };
   const lab=function(t){ return '<label style="font-size:11px;color:var(--t2)">'+t+'</label>'; };
   const ph=document.getElementById('stPeopleHead'), wh=document.getElementById('stWeeksHead');
   const put=function(e,h){ if(e&&e._stHtml!==h){ e.innerHTML=h; e._stHtml=h; } }; // a head is rewritten only when it changes: a repaint never closes an open choice
   put(ph,'<div class="st-title">People</div><div class="st-avg">'+esc(_statsAvgLine(m))+'</div>'
-    +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('people',this.value)",[['init','Initials'],['taken','Weeks taken']],_stPeopleSort)
+    +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('people',this.value)",[['taken','Weeks taken'],['init','Initials']],_stPeopleSort)
     +lab('Bid numbers left')+sel('setStatsLeftAfter(this.value)',m.leftOpts,m.after)+'</div>');
   put(wh,'<div class="st-title">Weeks</div><div class="st-avg">'+esc('Average winning bid: '+m.allAvg)+'</div>'
     +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('weeks',this.value)",[['cal','Calendar order'],['cost','Average winning bid']],_stWeeksSort)+'</div>');
   const C=' style="text-align:center"';
-  pt.innerHTML='<thead><tr><th>Person</th><th'+C+'>Weeks taken</th>'+(m.npOn?'<th'+C+'>NP weeks won</th>':'')+'<th'+C+'>Bid numbers left (of '+m.top+')</th></tr></thead><tbody>'
+  pt.innerHTML='<thead><tr><th>Person</th><th'+C+'>Weeks taken</th>'+(m.npOn?'<th'+C+'>NP weeks won</th><th'+C+'>NP bids placed</th>':'')+'<th'+C+'>Bid numbers left (of '+m.top+')</th></tr></thead><tbody>'
     +(m.people.map(function(p){ return '<tr><td><strong>'+esc(p.u)+'</strong>'+(p.name?' <span style="color:var(--t3)">'+esc(p.name)+'</span>':'')+'</td>'
-      +'<td'+C+'>'+_statsNum(p.takenT)+'</td>'+(m.npOn?'<td'+C+'>'+_statsNum(p.npT)+'</td>':'')+'<td'+C+'>'+p.left+'</td></tr>'; }).join('')
-      ||'<tr><td colspan="'+(m.npOn?4:3)+'" style="color:var(--t3)">No users on the roster yet.</td></tr>')+'</tbody>';
-  wt.innerHTML='<thead><tr><th>Week</th><th>Date</th><th'+C+'>People</th><th'+C+'>Bidders</th><th'+C+'>Avg winning bid</th><th'+C+'>Available</th></tr></thead><tbody>'
-    +m.weeks.map(function(r){ return '<tr><td><strong>W'+esc(r.wn)+'</strong></td><td>'+esc(r.date)+'</td><td'+C+'>'+r.people+'</td><td'+C+'>'+r.bidders+'</td>'
-      +'<td'+C+'>'+esc(r.avgWin)+'</td><td'+C+'>'+esc(r.avail)+'</td></tr>'; }).join('')+'</tbody>';
+      +'<td'+C+'>'+_statsNum(p.takenT)+'</td>'+(m.npOn?'<td'+C+'>'+_statsNum(p.npT)+'</td><td'+C+'>'+p.npPlaced+'</td>':'')+'<td'+C+'>'+p.left+'</td></tr>'; }).join('')
+      ||'<tr><td colspan="'+(m.npOn?5:3)+'" style="color:var(--t3)">No users on the roster yet.</td></tr>')+'</tbody>';
+  wt.innerHTML='<thead><tr><th>Week</th><th>Date</th><th'+C+'>Avg winning bid</th><th'+C+'># of People Approved</th><th'+C+'># of People Interested</th><th'+C+'>Available</th></tr></thead><tbody>'
+    +m.weeks.map(function(r){ return '<tr><td><strong>W'+esc(r.wn)+'</strong></td><td>'+esc(r.date)+'</td><td'+C+'>'+esc(r.avgWin)+'</td><td'+C+'>'+r.people+'</td>'
+      +'<td'+C+'>'+r.bidders+'</td><td'+C+'>'+esc(r.avail)+'</td></tr>'; }).join('')+'</tbody>';
   ft.innerHTML='<thead><tr><th>Phase</th><th'+C+'>Avg winning bid</th></tr></thead><tbody>'
     +(m.phases.map(function(r){ return '<tr><td>'+esc(r.label)+'</td><td'+C+'>'+esc(r.avgWin)+'</td></tr>'; }).join('')
       ||'<tr><td colspan="2" style="color:var(--t3)">None yet.</td></tr>')+'</tbody>';
 }
 window.renderStatsPage=renderStatsPage;
-// Export: the tables as they are on screen (the same order and the same "Bid numbers left" choice), through the reports' own document
+// Export: all three reports (581 · §639, his "All three reports"), each as on screen (the same order and the same "Bid numbers left" choice), through the reports' own document
 // (openReportTab) for PDF, and the reports' XLSX pattern (CSV when the library is missing) for Excel. No colours: the page has none.
 window.exportStats=function(format){
   const m=_statsModel();
   const now=new Date(), stamp=now.toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
-  const pCols=['Initials','Name','Weeks taken'].concat(m.npOn?['NP weeks won']:[]).concat(['Bid numbers left (of '+m.top+') — '+m.leftLabel]);
-  const pRows=m.people.map(function(p){ return [p.u,p.name,_statsNum(p.takenT)].concat(m.npOn?[_statsNum(p.npT)]:[]).concat([String(p.left)]); });
-  const wCols=['Week #','Date','People','Bidders','Avg winning bid','Available'];
-  const wRows=m.weeks.map(function(r){ return ['W'+r.wn,r.date,String(r.people),String(r.bidders),String(r.avgWin),String(r.avail)]; });
+  const pCols=['Initials','Name','Weeks taken'].concat(m.npOn?['NP weeks won','NP bids placed']:[]).concat(['Bid numbers left (of '+m.top+') — '+m.leftLabel]);
+  const pRows=m.people.map(function(p){ return [p.u,p.name,_statsNum(p.takenT)].concat(m.npOn?[_statsNum(p.npT),String(p.npPlaced)]:[]).concat([String(p.left)]); });
+  const wCols=['Week #','Date','Avg winning bid','# of People Approved','# of People Interested','Available'];
+  const wRows=m.weeks.map(function(r){ return ['W'+r.wn,r.date,String(r.avgWin),String(r.people),String(r.bidders),String(r.avail)]; });
   const fCols=['Phase','Avg winning bid'];
   const fRows=m.phases.map(function(r){ return [r.label,String(r.avgWin)]; });
   const blocks=[['People',_statsAvgLine(m),pCols,pRows],['Weeks','Average winning bid: '+m.allAvg,wCols,wRows],['Average winning bid by phase','',fCols,fRows]];
@@ -17712,7 +17738,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.44","kind":"new","html":"<b>Full-file warning<\/b> — the auction keeps each kind of record (all bids, the change log, alert settings and others) in one shared file with a size limit. When a file passes three quarters of its limit, a band across the top of every admin page says which file and how full it is; tapping it shows the file's largest entry and what to do. A full file refuses every further save to it, for everyone. Settings → File Sizes lists how full each file is."},
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
-{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. People: each person's weeks taken (a split week counts their share), NP weeks won and bid numbers left (Current, counted as on User Bids with live bids, or as they stood after any finished phase), with the average weeks per person and per 1.0 FTE. Weeks: each week's people approved (a split's partner included), bidders (everyone who ever placed a bid on the week, bids later taken off included), average winning bid (a combination counts as its strongest number; NP is not averaged) and Available (as on the Capacity page). Then the average winning bid of each finished phase and round. People and Weeks each sort (people by initials or weeks taken; weeks by calendar or average winning bid); PDF and Excel follow the order on screen."}
+{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top. People: each person's weeks taken (a split week counts their share), NP weeks won, NP bids placed (the NP bids that stood at each finished phase's end, each counted once, in the phase it was placed, plus this phase's live ones) and bid numbers left (Current, counted as on User Bids with live bids, or as they stood after any finished phase), with the average weeks per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of People Interested (everyone who ever placed a bid on the week, bids later taken off included) and Available (as on the Capacity page). By phase: the average winning bid of each finished phase and round. People and Weeks each sort (people by weeks taken or initials; weeks by calendar or average winning bid); PDF and Excel carry all three, in the order on screen."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
