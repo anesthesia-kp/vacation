@@ -17,7 +17,7 @@
    push-driven gate (adminSettings.requiredBuilds — armed by the admin page). */
 (function () {
   var PAGE = "index";  // this page's key in versions.json
-  var BUILD = 297;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 298;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; window.PAGE = PAGE; // [build 139 · GATE]
   var lastCheck = 0;
   function check() {
@@ -601,6 +601,8 @@ button{flex:1;padding:10px 16px;border:none;border-radius:10px;font-size:.9rem;f
 .btn-secondary{background:transparent;color:#1f2329;border:2px solid #cbc4b5}
 .btn-secondary:hover{border-color:#4a505a;background:rgba(31,35,41,.04)}
 #globalLockBanner{display:none;background:rgba(92,31,21,.12);border:1px solid rgba(92,31,21,.4);color:#4a1911;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:600;font-size:.9rem;text-align:center}
+/* [579 · §636 · old-info] while the page is not sure what it shows is current (_pageCurrent, renderBoardLoading), these are hidden: the phase pill, the countdown and Popcornometer row, the lock / not-started / bidding-closed banners */
+#mainContainer.vk-unsure #phaseLabel,#mainContainer.vk-unsure #timerRow,#mainContainer.vk-unsure #globalLockBanner,#mainContainer.vk-unsure #notStartedBanner,#mainContainer.vk-unsure #phaseClosedBanner{display:none!important}
 
 @media(max-width:768px){.toolbar{flex-direction:column;align-items:stretch}.person-selector{flex-direction:column}select{min-width:unset}}
 
@@ -1124,8 +1126,6 @@ body{padding:max(40px,var(--sa-tt)) max(20px,var(--sa-r)) max(40px,var(--sa-b)) 
        renderBoardLoading() shows it only once every board document has arrived; until then
        #boardLoading carries one line. In normal flow, like the banners above. -->
   <div id="boardLoading" role="status" aria-live="polite" style="display:none;background:rgba(31,35,41,.05);border:1px solid #e2ddd1;color:#1f2329;padding:14px 16px;border-radius:8px;margin-bottom:16px;font-weight:600;font-size:.95rem;text-align:center"></div>
-  <!-- [215 · §282] Shown by _boardLivePaint only while the board is drawn and the page has lost touch with the server. Quiet, like the loading line. -->
-  <div id="boardLive" role="status" aria-live="polite" style="display:none;background:rgba(31,35,41,.05);border:1px solid #e2ddd1;color:#1f2329;padding:8px 12px;border-radius:8px;margin-bottom:12px;font-weight:600;font-size:.85rem;text-align:center"></div>
   <div id="boardBody" style="display:none">
   <div class="selections-bar" style="margin-bottom:14px">
     <div class="selections-bar-title">Bid Count<span id="blLeftLine" style="margin-left:auto;font-weight:400;font-size:.72rem;color:#4a505a"></span></div> <!-- [156 · W-1] owner spec: plain muted "X of Y bid lowerings left"; hidden when unlimited -->
@@ -1144,7 +1144,7 @@ body{padding:max(40px,var(--sa-tt)) max(20px,var(--sa-r)) max(40px,var(--sa-b)) 
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, arrayUnion, arrayRemove, deleteField, increment, writeBatch, runTransaction, serverTimestamp, onSnapshot as _onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js"; // [236 · §317] serverTimestamp: the time on every outbox request
+import { getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, arrayUnion, arrayRemove, deleteField, increment, writeBatch, runTransaction, serverTimestamp, onSnapshot as _onSnapshot, disableNetwork, enableNetwork } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js"; // [236 · §317] serverTimestamp: the time on every outbox request · [579 · §636 · old-info] disableNetwork / enableNetwork: the reconnect on return (_reconnectNow)
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js";
 
@@ -1260,7 +1260,7 @@ let _lwLoaded={best:false,low:false,holds:false}; // [182 · §221] set by three
 // them showed no bids, or everyone Losing (capacity not arrived = 0), and a bid saved then would
 // have compared two half-loaded pictures and alerted nobody. An unloaded document looks exactly
 // like an empty one (the 182 lesson, _lwLoaded above), so "has arrived" is recorded, never inferred.
-const _BOARD_DOCS=['schedule','slots','fte','bidPhase','phases','settings','locks','changes','holds','bidTimes','splits','staffSplits']; // [245 · split weeks · review] splits: the engine reads it (the blend, the partner's refusal, the cap shares) · [249 · S2b · §376–§378] staffSplits too: merged into the same splitsData
+const _BOARD_DOCS=['schedule','slots','fte','bidPhase','phases','settings','locks','changes','holds','bidTimes','splits','staffSplits','timer']; // [579 · §636 · old-info] timer: the countdown, the closed banner and the open / closed board are drawn from it · [245 · split weeks · review] splits: the engine reads it (the blend, the partner's refusal, the cap shares) · [249 · S2b · §376–§378] staffSplits too: merged into the same splitsData
 const _BOARD_SESSION_DOCS=['schedule','slots','fte','bidPhase','locks','changes','holds','bidTimes','splits','staffSplits']; // re-armed at every sign-out; phases and settings are public listeners that live for the whole tab
 const BOARD_LOADING_TEXT='Loading your bids…';
 const BOARD_SLOW_TEXT='Still loading — your connection may be slow. If this stays, reload the page.';
@@ -1275,11 +1275,21 @@ let _boardLoaded={}, _boardLoadSince=0, _boardLoadTimer=null, _boardRechecks=0;
 // page stuck on "Reconnecting" after a quick network switch.
 let _live=false;
 const LIVE_RECONNECT_TEXT="Reconnecting — nothing was saved. Try again in a moment."; // [228 · §297]
-const BOARD_RECONNECT_TEXT='Reconnecting…';
+// [579 · §636 · old-info] IS WHAT I SHOW CURRENT? One answer for the whole page (owner, 29 Nov 2026, §588: "A loading or refreshing sign would always be better
+// than bad information"). Yes only when every document the board waits for has arrived (_boardReady), the page is in touch with the server (_live),
+// no board listener has failed (_boardFeedDead) and the page is not refreshing after coming back to the front (_refreshing). While the answer is no,
+// renderBoardLoading hides the phase pill, the countdown and Popcornometer row, the lock / not-started / bidding-closed banners (the class vk-unsure
+// on #mainContainer) and the board, and the loading box carries one line: the first-load lines while the board has not yet arrived, otherwise
+// "Refreshing…", then after 15 s the slow line. Saves are refused meanwhile with LIVE_RECONNECT_TEXT (_saveRefusal).
+const BOARD_REFRESH_TEXT='Refreshing…';
+const BOARD_REFRESH_SLOW_TEXT='Still refreshing — your connection may be slow. If this stays, reload the page.';
+const RETURN_REFRESH_MS=30000; // the one setting: a page brought back to the front after this long or longer hidden refreshes at once (_onFront)
+let _refreshing=false, _unsureSince=0, _unsureTimer=null, _hiddenAt=0;
+function _pageCurrent(){ return _boardReady()&&_live===true&&!_refreshing&&!_boardFeedDead(); }
 // Why a bid save may not start right now, in the words to show; null when it may. A page still loading keeps its own line.
 function _saveRefusal(){
   if(typeof _boardReady==='function'&&!_boardReady()) return "Still loading — try again in a moment."; // [228 · §297] items 67 (six places) and 69-71 (the bid / remove / swap / move checks)
-  if(_live!==true) return LIVE_RECONNECT_TEXT;
+  if(_live!==true||!_pageCurrent()) return LIVE_RECONNECT_TEXT; // [579 · §636 · old-info] not sure (not live, a board listener failed, refreshing): nothing is saved
   return null;
 }
 // ── [216 · §282, owner 16 Oct 2026] THE RULE SET: Standard or Strict ──────────────────────────────────────────────────────────
@@ -1388,15 +1398,6 @@ function _comboRuleSync(){
     if(li.textContent!==t) li.textContent=t;
   }catch(_){}
 }
-// The quiet "Reconnecting…" line above the board: shown only while the board is drawn and the page is not live. Called by
-// renderBoardLoading on every render; writes to the page only when what is showing has to change.
-function _boardLivePaint(){
-  const el=document.getElementById('boardLive'); if(!el) return;
-  const show=_boardReady()&&_live!==true;
-  if(show&&el.textContent!==BOARD_RECONNECT_TEXT) el.textContent=BOARD_RECONNECT_TEXT;
-  const want=show?'block':'none';
-  if(el.style.display!==want) el.style.display=want;
-}
 // An arrival is a snapshot from the server, or one that carries a document. The one thing that is
 // NOT an arrival is the empty stand-in Firestore raises from its (empty) cache when it cannot
 // reach the server: that is the "no bids" picture itself. "From the server" means the snapshot says
@@ -1413,6 +1414,9 @@ function _boardReady(){
   for(const k of _BOARD_DOCS){ if(_boardLoaded[k]!==true) return false; }
   return true;
 }
+// [579 · §636 · old-info] Firebase's empty stand-in: a snapshot from the cache that carries no document (what it raises when it cannot reach the server).
+// The phases, timer and settings listeners never store it; the server's own "no such document" (fromCache false) is stored as always.
+function _standIn(snap){ try{ return !(snap&&snap.metadata&&snap.metadata.fromCache===false)&&!(snap&&typeof snap.exists==='function'&&snap.exists()); }catch(_){ return true; } }
 // Called when the board is about to be shown (completeSignIn): starts the slow-connection clock.
 function _boardLoadBegin(){
   _boardLoadSince=Date.now(); _boardRechecks=0;
@@ -1451,8 +1455,12 @@ async function _boardRecheck(){
   }));
 }
 function _boardRefs(){
-  return {schedule:scheduleRef,slots:slotsRef,fte:fteRef,bidPhase:bidPhaseRef,phases:phasesRef,settings:adminRef,locks:locksRef,changes:changesRef,holds:bidHoldsRef,bidTimes:bidTimesRef,splits:(typeof splitsRef!=='undefined'?splitsRef:null),staffSplits:(typeof staffSplitsRef!=='undefined'?staffSplitsRef:null)}; // [245 · split weeks · review] · [249 · S2b · §376–§378]
+  return {timer:timerRef,schedule:scheduleRef,slots:slotsRef,fte:fteRef,bidPhase:bidPhaseRef,phases:phasesRef,settings:adminRef,locks:locksRef,changes:changesRef,holds:bidHoldsRef,bidTimes:bidTimesRef,splits:(typeof splitsRef!=='undefined'?splitsRef:null),staffSplits:(typeof staffSplitsRef!=='undefined'?staffSplitsRef:null)}; // [245 · split weeks · review] · [249 · S2b · §376–§378]
 }
+// [579 · §636 · old-info] A board listener has failed and not yet heard from the server again (the onSnapshot wrapper's _deadFeeds).
+function _boardFeedDead(){ const r=_boardRefs(); return _BOARD_DOCS.some(k=>!!(r[k]&&_deadFeeds.has(r[k].path))); }
+// [579 · §636 · old-info] The class that hides the pill, the timer row and the banners while not sure (the CSS beside #globalLockBanner). Writes only on a change.
+function _unsurePaint(on){ try{ const mc=document.getElementById('mainContainer'); if(mc&&mc.classList&&mc.classList.contains('vk-unsure')!==!!on) mc.classList.toggle('vk-unsure',!!on); }catch(_){} }
 // Sign-out: the session's documents must arrive afresh for the next sign-in.
 function _boardLoadReset(){
   for(const k of _BOARD_SESSION_DOCS){ _boardLoaded[k]=false; }
@@ -1463,15 +1471,24 @@ function _boardLoadReset(){
 // drawn. Idempotent: it writes to the page only when what is showing has to change.
 function renderBoardLoading(){
   const box=document.getElementById('boardLoading'), body=document.getElementById('boardBody');
-  if(typeof _boardLivePaint==='function') _boardLivePaint(); // [215 · §282] the "Reconnecting…" line; typeof = sandbox convention
-  if(_boardReady()){
-    if(_boardLoadTimer){ try{ clearTimeout(_boardLoadTimer); }catch(_){} _boardLoadTimer=null; }
+  const ready=_boardReady(), sure=ready&&_pageCurrent(); // [579 · §636 · old-info] the one switch
+  _unsurePaint(!sure);
+  if(ready&&_boardLoadTimer){ try{ clearTimeout(_boardLoadTimer); }catch(_){} _boardLoadTimer=null; }
+  if(sure){
+    _unsureSince=0; if(_unsureTimer){ try{ clearTimeout(_unsureTimer); }catch(_){} _unsureTimer=null; }
     if(box&&box.style.display!=='none') box.style.display='none';
     if(body&&body.style.display==='none') body.style.display='';
     return true;
   }
-  const slow=_boardLoadSince>0&&(Date.now()-_boardLoadSince)>=BOARD_SLOW_MS;
-  const txt=slow?BOARD_SLOW_TEXT:BOARD_LOADING_TEXT;
+  let txt;
+  if(!ready){ // the first load: its own lines and its own clock (_boardLoadSince), unchanged
+    _unsureSince=0;
+    const slow=_boardLoadSince>0&&(Date.now()-_boardLoadSince)>=BOARD_SLOW_MS;
+    txt=slow?BOARD_SLOW_TEXT:BOARD_LOADING_TEXT;
+  }else{ // [579 · §636 · old-info] drawn before, not sure now: "Refreshing…", the slow line after 15 s (one repaint is booked for it)
+    if(!_unsureSince){ _unsureSince=Date.now(); if(_unsureTimer){ try{ clearTimeout(_unsureTimer); }catch(_){} } _unsureTimer=setTimeout(function(){ _unsureTimer=null; if(typeof scheduleRender==='function') scheduleRender(); },BOARD_SLOW_MS+100); }
+    txt=(Date.now()-_unsureSince>=BOARD_SLOW_MS)?BOARD_REFRESH_SLOW_TEXT:BOARD_REFRESH_TEXT;
+  }
   if(body&&body.style.display!=='none') body.style.display='none';
   if(box){ if(box.textContent!==txt) box.textContent=txt; if(box.style.display!=='block') box.style.display='block'; }
   return false;
@@ -1607,16 +1624,40 @@ const authReady = new Promise((resolve) => {
 // `unsubSchedule = onSnapshot(...)` — keeps working unchanged.
 // [215 · §282] It also takes the options form, onSnapshot(ref, options, next, error): when the second argument is an options object
 // rather than a function, it is handed on to Firestore and the next two are the callbacks. Every older call is unchanged.
+// [579 · §636 · old-info] A listener that passes no error handler of its own (every board listener) is attached again after a failure, after 5, 15, 30,
+// then every 60 s (the admin page's FEED_RETRY_MS). While it is down its path is in _deadFeeds (a board one makes the page not sure,
+// _boardFeedDead), and it forwards nothing until a snapshot comes from the server: a stand-in from the cache is never recovery.
+// A listener with its own error handler (the live listener, which retries itself) is handled as always.
+const FEED_RETRY_MS=[5000,15000,30000,60000]; // backoff steps; the last repeats
+const _deadFeeds=new Set();
 function onSnapshot(ref, next, error, error4) {
   let opts = null;
   if (next && typeof next === 'object') { opts = next; next = error; error = error4; } // [215 · §282]
-  let unsub = null, cancelled = false;
-  authReady.then(() => {
+  let unsub = null, cancelled = false, attempt = 0;
+  const path = (ref && ref.path) || '?';
+  function attach(){
     if (cancelled) return;
-    const onErr = error || (e =>
-      console.error('[Firestore listener]', ref && ref.path, e && e.code, e && e.message));
-    unsub = opts ? _onSnapshot(ref, opts, next, onErr) : _onSnapshot(ref, next, onErr); // [215 · §282]
-  }).catch(() => {});
+    const onErr = error || (e => {
+      console.error('[Firestore listener]', path, e && e.code, e && e.message);
+      _deadFeeds.add(path); if (typeof scheduleRender === 'function') scheduleRender();
+      const delay = FEED_RETRY_MS[Math.min(attempt, FEED_RETRY_MS.length - 1)]; attempt++;
+      setTimeout(function(){ if (!cancelled) attach(); }, delay);
+    });
+    const fwd = error ? next : (snap => {
+      if (_deadFeeds.has(path)) {
+        let fromCache = true; try { fromCache = !(snap && snap.metadata && snap.metadata.fromCache === false); } catch (_) { fromCache = true; }
+        if (fromCache) return; // still not back: never let the cache stand in for the server
+        _deadFeeds.delete(path); if (typeof scheduleRender === 'function') scheduleRender();
+      }
+      attempt = 0;
+      next(snap);
+    });
+    unsub = opts ? _onSnapshot(ref, opts, fwd, onErr) : _onSnapshot(ref, fwd, onErr); // [215 · §282]
+    // [579 · §636 · fix1] L2 a listener attached again after a failure: one read from the server clears its mark (a document that does not exist
+    // raises no later server snapshot, so the mark could otherwise stay until a reload). It fails quietly while still offline.
+    if (attempt > 0 && _deadFeeds.has(path)) { getDocFromServer(ref).then(() => { if (!cancelled && _deadFeeds.delete(path) && typeof scheduleRender === 'function') scheduleRender(); }).catch(() => {}); }
+  }
+  authReady.then(() => { attach(); }).catch(() => {});
   return () => { cancelled = true; if (unsub) unsub(); };
 }
 
@@ -3100,7 +3141,7 @@ function _rbGateCheck(){
 // during the anonymous bootstrap it was rejected permission-denied (a dead, error-logging
 // listener that never recovers). The signed-in path (_subscribeSensitiveOnce + a getDoc)
 // covers it after login; _emailsReady already initializes true so sign-in never waits on it.
-onSnapshot(adminRef,    snap=>{ _boardMark('settings',snap); adminSettings=snap.exists()?snap.data():{emailNotifsEnabled:true}; _acCheckRemote(adminSettings); _rbGateCheck(); _adminSettingsReady=true; if(typeof _updateSignInBtnState==='function') _updateSignInBtnState(); if(typeof updateLoginPwState==='function') updateLoginPwState(); updateBidLimitRule(); if(typeof renderTimerRulesInfo==='function') renderTimerRulesInfo(); if(typeof renderDestinationPill==='function') renderDestinationPill(); if(typeof renderSimModeBanner==='function') renderSimModeBanner(); if(typeof _blindSync==='function') _blindSync(); if(typeof _lipSync==='function') _lipSync(); if(typeof _ruleSetSync==='function') _ruleSetSync(); if(typeof renderPhaseLabel==='function') renderPhaseLabel(); if(typeof updateSigninPhase==='function'&&_boardLoaded&&_boardLoaded.phases===true) updateSigninPhase(); if(typeof _alKpLive==='function') _alKpLive(); /* [399 · §305] KP §5: the KP e-mail row follows this doc while the E-mail alerts box is open */ scheduleRender(); /* [404 · §336 L1] the board follows every settings change */ }); // [231 · E2] the phase names follow phasePlan · fix round (review staff L3): the sign-in line only once the phases have arrived // [204 · §261] the blind follows this doc · [216 · §282] the competition-week rule line follows the rule set · [177 · §201] the test-mode banner follows this doc too // [build 136 · B5] config check first · [build 139 · GATE] · [174 · §196] the destination pill follows this doc · [238 · §333] H.2 no placeholder keys
+onSnapshot(adminRef,    snap=>{ if(_standIn(snap)) return; /* [579 · §636 · old-info] never the stand-in */ _boardMark('settings',snap); adminSettings=snap.exists()?snap.data():{emailNotifsEnabled:true}; _acCheckRemote(adminSettings); _rbGateCheck(); _adminSettingsReady=true; if(typeof _updateSignInBtnState==='function') _updateSignInBtnState(); if(typeof updateLoginPwState==='function') updateLoginPwState(); updateBidLimitRule(); if(typeof renderTimerRulesInfo==='function') renderTimerRulesInfo(); if(typeof renderDestinationPill==='function') renderDestinationPill(); if(typeof renderSimModeBanner==='function') renderSimModeBanner(); if(typeof _blindSync==='function') _blindSync(); if(typeof _lipSync==='function') _lipSync(); if(typeof _ruleSetSync==='function') _ruleSetSync(); if(typeof renderPhaseLabel==='function') renderPhaseLabel(); if(typeof updateSigninPhase==='function'&&_boardLoaded&&_boardLoaded.phases===true) updateSigninPhase(); if(typeof _alKpLive==='function') _alKpLive(); /* [399 · §305] KP §5: the KP e-mail row follows this doc while the E-mail alerts box is open */ scheduleRender(); /* [404 · §336 L1] the board follows every settings change */ }); // [231 · E2] the phase names follow phasePlan · fix round (review staff L3): the sign-in line only once the phases have arrived // [204 · §261] the blind follows this doc · [216 · §282] the competition-week rule line follows the rule set · [177 · §201] the test-mode banner follows this doc too // [build 136 · B5] config check first · [build 139 · GATE] · [174 · §196] the destination pill follows this doc · [238 · §333] H.2 no placeholder keys
 
 // ── Maximum bids per phase (admin-set; 'none' = no limit) ──
 // NP bids allowed this phase? Admin toggles per phase (Controls → NP Bids by
@@ -3336,7 +3377,7 @@ onSnapshot(usernamesRef,snap=>{ usernamesData=snap.exists()?snap.data():{}; _use
 // callback still only assigns on snap.exists().
 // (approvals listener removed 15 Jul 2026 — same privacy rule as denials: the
 // user site must not react to live admin decisions during the current phase.)
-onSnapshot(phasesRef,  snap=>{ _boardMark('phases',snap); phasesData=snap.exists()?snap.data():{currentPhase:1,completedPhases:{}}; renderPhaseLabel(); scheduleRender(); if(typeof updateSigninPhase==='function') updateSigninPhase(); startCountdownTick(); if(typeof _srSync==='function') _srSync(); /* [247 · S2a · §373] the ☰ Split weeks entry and the box follow the stage */ if(typeof _paSync==='function') _paSync(); /* [552 · §554] another auction id: the alerts listed follow */ }); // [173 · §195 audit] the closed statement is owned by renderCountdown — recompute it on every phase change too, so a Reset Auction clears it whichever of its writes lands first (and even when the timer doc does not change)
+onSnapshot(phasesRef,  snap=>{ if(_standIn(snap)) return; /* [579 · §636 · old-info] never the stand-in */ _boardMark('phases',snap); phasesData=snap.exists()?snap.data():{currentPhase:1,completedPhases:{}}; renderPhaseLabel(); scheduleRender(); if(typeof updateSigninPhase==='function') updateSigninPhase(); startCountdownTick(); if(typeof _srSync==='function') _srSync(); /* [247 · S2a · §373] the ☰ Split weeks entry and the box follow the stage */ if(typeof _paSync==='function') _paSync(); /* [552 · §554] another auction id: the alerts listed follow */ }); // [173 · §195 audit] the closed statement is owned by renderCountdown — recompute it on every phase change too, so a Reset Auction clears it whichever of its writes lands first (and even when the timer doc does not change)
 // [215 · §282] THE "LIVE" LISTENER: a second listener on the phases document that also hears connection changes. It does not touch
 // phasesData or the board's arrival flags (the listener above still does that); it only says whether the page is in touch with
 // the server (_live, near the top of this script). Nothing unreadable counts as live; an error means not live.
@@ -3356,6 +3397,30 @@ function _liveListen(){
   });
 }
 _liveListen();
+// [579 · §636 · old-info] COMING BACK TO THE FRONT. A page hidden for RETURN_REFRESH_MS or longer (a phone woke, an app switched back, a web app reopened,
+// a page restored from the browser's back/forward memory) shows "Refreshing…" at once and reconnects now through Firebase's own network off / on,
+// instead of waiting for Firebase to notice a dead connection. A bid save in progress finishes first (its lock, saveInProgress, is released by
+// the save or by the save's own safety release). Writes waiting in Firebase are held and sent once the network is on. The page is current
+// again when the live listener hears the server (_live). A shorter absence changes nothing.
+function _onHide(){ if(!_hiddenAt) _hiddenAt=Date.now(); }
+function _onFront(){ const at=_hiddenAt; _hiddenAt=0; if(at&&Date.now()-at>=RETURN_REFRESH_MS) _reconnectNow(); }
+async function _reconnectNow(){
+  if(_refreshing) return;
+  _refreshing=true; scheduleRender(); // "Refreshing…" now, and new saves refused (_pageCurrent); a save in flight keeps its retries until it ends
+  try{
+    while(saveInProgress) await new Promise(r=>setTimeout(r,250));
+    await disableNetwork(db);
+  }catch(e){ console.warn('[579] network off', e); }
+  _live=false; // the save has ended: whatever the live listener heard before the network went off is not an answer to this reconnect
+  try{ await enableNetwork(db); }catch(e){ console.warn('[579] network on', e); }
+  try{ _liveListen(); }catch(e){ console.warn('[579] listen', e); } // [579 · §636 · fix1] L1 always listen afresh: the answer to this reconnect comes from a new listener
+  _refreshing=false; scheduleRender();
+}
+try{
+  document.addEventListener('visibilitychange',function(){ try{ if(document.visibilityState==='hidden') _onHide(); else if(document.visibilityState==='visible') _onFront(); }catch(_){} });
+  window.addEventListener('pagehide',function(){ try{ _onHide(); }catch(_){} });
+  window.addEventListener('pageshow',function(e){ try{ if(e&&e.persisted) _onFront(); }catch(_){} });
+}catch(_){}
 // [build 152] bidPhase listener moved to _subscribeSensitiveOnce().
 // (denials listener removed 15 Jul 2026 — the user site must not react to live
 // admin decisions; denial outcomes reach users via completed-phase snapshots.)
@@ -3444,6 +3509,8 @@ onSnapshot(userListRef, snap=>{
   }
 });
 onSnapshot(timerRef,  snap=>{
+  if(_standIn(snap)) return; // [579 · §636 · old-info] never the stand-in
+  _boardMark('timer',snap); // [579 · §636 · old-info] one of the documents the board waits for
   timerData=snap.exists()?snap.data():{enabled:false,lastChange:null};
   startCountdownTick();
   if(typeof renderTimerRulesInfo==='function') renderTimerRulesInfo(); // rules text tracks the timer master switch live
@@ -9372,6 +9439,7 @@ function _subscribeSensitiveOnce(){
 // tab to an anonymous session — under which the rules reject these docs, and a rejected snapshot
 // listener NEVER retries. The tab was left permanently blind, on stale data. [236 · §317]
 function _unsubscribeSensitive(){
+  if(unsubSchedule){ try{ unsubSchedule(); }catch(_){} unsubSchedule=null; } // [579 · §636 · fix1] L3 the bids listener too (startListening attaches it again at sign-in)
   try{ document.querySelectorAll('.notif-popover.open').forEach(p=>p.classList.remove('open')); }catch(_){} // [211] no open change list (or its page lock) survives a sign-out
   try{ _sensitiveUnsubs.forEach(fn=>{ try{ fn(); }catch(_){} }); } finally { _sensitiveUnsubs=[]; _sensitiveSubbed=false; }
   // [build 151 · FB-5 stage 2] Same reasoning for the board caches now torn down above:
@@ -9558,6 +9626,7 @@ window.quickContinue=function(){
 };
 function updateSigninPhase(){
   const el=document.getElementById("signinPhaseLine"); if(!el) return;
+  if(!(_boardLoaded&&_boardLoaded.phases===true&&_boardLoaded.timer===true)){ if(el.textContent!=='') el.textContent=''; return; } // [579 · §636 · old-info] blank until the phases and the timer have arrived
   const ph=Number(phasesData?.currentPhase||0);
   if(!ph){ el.textContent="Sign in to bid"; return; }
   // [163 · LOGIN-1] biddingOpen() only knows whether a PHASE has begun — it consults neither
@@ -10053,14 +10122,11 @@ async function welcomeOnce(user,email){
 // [220 · §288 · plan §10e, his ruling 18 Oct 2026] The welcome waits for ▶ Begin Phase 1. Before Phase 1 begins, a sign-in or a KP-address save
 // sends no welcome: the admin page welcomes everyone on the roster when Phase 1 begins. From then on (someone added to the roster later, or whose
 // address is added later) exactly as before: welcomeOnce, unchanged. "Begun" is the page's own test (biddingOpen: Phase 1 begun, or a later
-// phase). If the phases document has not arrived yet, one read decides; when even that fails, nothing is sent now — the person is welcomed at
-// their next sign-in.
+// phase). [579 · §636 · old-info] Nothing is sent until the settings, phases and timer documents have come from the server (the e-mail's rule lines are
+// written from them); until then nothing is sent now — the person is welcomed at their next sign-in.
 async function _welcomeAfterBegin(user,email){
-  let begun=biddingOpen();
-  if(!begun&&!(_boardLoaded&&_boardLoaded.phases===true)){
-    try{ const s=await getDoc(phasesRef); const d=s.exists()?(s.data()||{}):{}; begun=Number(d.currentPhase||1)>1||d.phase1Started===true; }catch(_){ begun=false; }
-  }
-  if(begun) return welcomeOnce(user,email);
+  if(!(_boardLoaded&&_boardLoaded.settings===true&&_boardLoaded.phases===true&&_boardLoaded.timer===true)) return; // [579 · §636 · old-info]
+  if(biddingOpen()) return welcomeOnce(user,email);
 }
 // [build 140 · M3] KP-address save hygiene — the same _normKpEmail as the admin site (270):
 // trim + lower-case on save so stored case can never differ from what either site returns.

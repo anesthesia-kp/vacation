@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 458;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 459;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -308,6 +308,32 @@ input[type=range]:disabled::-webkit-slider-thumb{cursor:not-allowed}
 .cmodal-title,.cmodal-buttons{flex:none}
 .cmodal-body>:first-child{margin-top:0!important}
 .cmodal-body>:last-child{margin-bottom:0!important}
+/* [579 · §636 · capacity] CAPACITY ADJUSTMENTS' STEPS in the confirm box (each step's body is a .ca-step): the box up to 640 px wide; the months a
+   full 4 x 3 grid; the table Week · Capacity · Taken · Available at its own width (min-width:0 - the page sets tables to 520 px on phones).
+   AMENDMENT 1 (his 8:55 PM, "closer together on the phone"): 600 px or narrower - less padding around and in the box (the covered edges
+   kept), Jan…Dec, rows 3 px, 13 px type, headers without letter-spacing, the week's dates only (the "Wk N · " part hidden). */
+#confirmModal:has(.ca-step) .cmodal-box{max-width:640px}
+.ca-months{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.ca-months label{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #E2DDD1;border-radius:12px;font-weight:600;cursor:pointer}
+.ca-tbl{width:auto;min-width:0!important;border-collapse:collapse;font-size:14px;margin-top:8px}
+.ca-tbl th{text-align:right;padding:4px 8px;border-bottom:2px solid #E2DDD1;color:#4A505A;font-size:12px}
+.ca-tbl th:first-child,.ca-tbl td:first-child{text-align:left}
+.ca-tbl td{text-align:right;padding:4px 8px;border-bottom:1px solid #E2DDD1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ca-wrap{max-height:52vh;overflow:auto}
+.ca-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.ca-ms{display:none}
+@media(max-width:600px){
+  #confirmModal:has(.ca-step){padding-left:max(12px,var(--sa-l,0px));padding-right:max(12px,var(--sa-r,0px))}
+  #confirmModal:has(.ca-step) .cmodal-box{padding:16px 14px}
+  .ca-months{gap:6px}
+  .ca-months label{padding:6px 8px;gap:6px;font-size:14px}
+  .ca-ml{display:none}.ca-ms{display:inline}
+  .ca-tbl{font-size:13px}
+  .ca-tbl th{padding:3px 5px;font-size:11px;letter-spacing:0}
+  .ca-tbl td{padding:3px 5px}
+  .ca-tbl input{width:15px;height:15px;margin:0}
+  .ca-wn{display:none}
+}
 
 /* Spinning wheel */
 #wheelModal .cmodal-box{max-width:520px}
@@ -697,6 +723,7 @@ thead th{color:var(--t2)}
         <span style="display:inline-flex;align-items:center;gap:6px"><input type="number" id="slotsSetSum" class="inp" style="width:64px;padding:3px 6px" step="0.1" min="0"><button class="btn btn-primary" onclick="setAllSlots('summer')">Set All Summer Weeks</button></span>
         <span style="display:inline-flex;align-items:center;gap:6px"><input type="number" id="slotsSetHd" class="inp" style="width:64px;padding:3px 6px" step="0.1" min="0"><button class="btn btn-primary" onclick="setAllSlots('hd')">Set All High-Demand Weeks</button></span>
         <button class="btn btn-primary" id="roundDownBtn" onclick="roundDownCapacity()">Round down capacity</button>
+        <button class="btn btn-primary" id="capAdjBtn" onclick="openCapacityAdjustments()">Capacity Adjustments</button><!-- [579 · §636 · capacity] greyed (as Round down capacity) while cfgUnlockedNow() is false: _slotsControlsPaint -->
         <span style="display:inline-flex;align-items:center;gap:6px;padding-left:14px;border-left:1px solid var(--b1)">
           <label style="font-size:12px;color:var(--t2);font-weight:600" for="slcGlobal">Global Smart Lock Control:</label>
           <input type="number" id="slcGlobal" class="inp" style="width:72px;padding:3px 6px" step="0.1" min="-1" max="1" title="One value applied to every week's Smart Lock Control (−1.0 to 1.0)">
@@ -1647,7 +1674,7 @@ thead th{color:var(--t2)}
 
 <script type="module">
 import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, doc, setDoc, updateDoc, arrayUnion, arrayRemove, deleteField, getDoc, getDocFromServer, increment, writeBatch, runTransaction, collection, getDocs, onSnapshot as _onSnapshot, serverTimestamp, query, where } // [383 · §287] serverTimestamp: the unlock's time is the server's (the rules insist on it) · [401 · §317] query, where: the outbox views
+import { getFirestore, doc, setDoc, updateDoc, arrayUnion, arrayRemove, deleteField, getDoc, getDocFromServer, increment, writeBatch, runTransaction, collection, getDocs, onSnapshot as _onSnapshot, serverTimestamp, query, where, disableNetwork, enableNetwork } // [579 · §636 · old-info] disableNetwork, enableNetwork: the reconnect on return · [383 · §287] serverTimestamp: the unlock's time is the server's (the rules insist on it) · [401 · §317] query, where: the outbox views
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -2329,7 +2356,12 @@ window.renderFileSizes=renderFileSizes;
 // Phase-freezing actions must never run on possibly-stale data: Complete Phase freezes winners
 // FROM THIS PAGE'S LOCAL STATE, so a dead schedule feed would freeze an old board permanently.
 function _feedsHealthyOrExplain(label){
-  if(_deadFeeds.size===0) return _feedsArrivedOrExplain(label); // [368 · §265] healthy is not enough: every feed must also have ARRIVED
+  if(_deadFeeds.size===0){
+    if(!_feedsArrivedOrExplain(label)) return false; // [368 · §265] healthy is not enough: every feed must also have ARRIVED
+    if(_isLive===true) return true; // [579 · §636 · old-info] …and the page must be in touch with the server now (_isLive)
+    toast(''+label+' is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err');
+    return false;
+  }
   toast(''+label+' is blocked — the live connection is broken ('+_deadFeeds.size+' data feed(s) down) and this page may be showing STALE data. Wait for the red banner to clear, or reload the page.','err');
   return false;
 }
@@ -2386,6 +2418,7 @@ function _loadCoverSync(){
     if(c.timer){ try{ clearTimeout(c.timer); }catch(_){} c.timer=null; }
     if(el&&!el.classList.contains('hidden')) el.classList.add('hidden');
     if(tx&&tx.textContent!=='') tx.textContent='';
+    if(typeof _liveCoverSync==='function') _liveCoverSync(); // [579 · §636 · old-info] not live as it lifts: the refreshing cover takes over
     return;
   }
   const t=(Date.now()-c.since)>=LOAD_SLOW_MS?LOAD_SLOW_TEXT:LOAD_TEXT;
@@ -2417,6 +2450,74 @@ async function _loadCoverLook(){
 // [369 · §265] The connection coming back is the likeliest moment for a missing document to become answerable: look at once,
 // only while the cover is up. A look reads only the feeds still waiting; nothing is read on a page that has loaded.
 try{ window.addEventListener('online', function(){ if(_loadCover&&_loadCover.since&&!_loadCover.done) _loadCoverLook().catch(()=>{}); }); }catch(_){}
+// [579 · §636 · old-info] IS THE PAGE LIVE? (rule 37; the staff page's _liveListen.) "Arrived" (_feedsAllArrived) is set once and never
+// undone, and a dead feed (_deadFeeds) is only one that reported an error, so a quiet drop or a sleeping laptop left this page showing
+// an old picture with every guard open (FINDINGS 4). _isLive is true only while a listener on the phases document, which also hears
+// connection changes, says its data came from the server; it shares the page's one connection to the server, so it speaks for every
+// document. Anything unreadable, or an error, counts as NOT live. While not live every dangerous action refuses
+// (_feedsHealthyOrExplain), the automatic close does nothing (_autoCloseOnExpiry) and, once the first load is over, the loading
+// cover shows "Refreshing…" (_liveCoverSync). It uses the library's own listener, not this page's wrapper (onSnapshot, below), so it
+// is not one of the feeds the first-load cover waits for. After an error it is attached again in 10 s (never more than one waiting).
+var _isLive=false;
+var REFRESH_TEXT='Refreshing…';
+var REFRESH_SLOW_TEXT='Still refreshing — your connection may be slow. If this stays, reload the page.';
+var RETURN_RECONNECT_MS=30000; // the one setting: back at the front after this long hidden = refresh and reconnect at once
+var _liveCover={since:0,timer:null}; // the refreshing cover's clock (the slow line after LOAD_SLOW_MS)
+var _isLiveUnsub=null, _isLiveRetry=null, _hiddenAt=0;
+function _isLiveListen(){
+  if(_isLiveUnsub){ try{ _isLiveUnsub(); }catch(_){} _isLiveUnsub=null; }
+  _isLiveUnsub=_onSnapshot(phasesRef,{includeMetadataChanges:true},snap=>{
+    let v=false;
+    try{ v=!!(snap&&snap.metadata&&snap.metadata.fromCache===false); }catch(_){ v=false; }
+    _isLiveSet(v);
+  },err=>{
+    console.error('[Firestore listener] live', err&&err.code, err&&err.message);
+    _isLiveSet(false);
+    if(!_isLiveRetry) _isLiveRetry=setTimeout(()=>{ _isLiveRetry=null; _isLiveListen(); },10000);
+  });
+}
+function _isLiveSet(v){ _isLive=(v===true); _liveCoverSync(); }
+authReady.then(()=>{ _isLiveListen(); }).catch(()=>{});
+// The cover after the first load: "Refreshing…" while the page is not live, the slow line once that has lasted LOAD_SLOW_MS (15 s),
+// lifted the moment the page is live again. Until the first load is over the first-load cover keeps its own lines (_loadCoverSync).
+// The cover lies over the page and changes nothing under it: what is typed in a box stays. Writes only when what shows has to change.
+function _liveCoverSync(){
+  const c=_loadCover; if(!c||!c.done) return;
+  const L=_liveCover, el=document.getElementById('load'), tx=document.getElementById('loadText');
+  if(_isLive===true){
+    if(L.timer){ try{ clearTimeout(L.timer); }catch(_){} L.timer=null; }
+    L.since=0;
+    if(el&&!el.classList.contains('hidden')) el.classList.add('hidden');
+    if(tx&&tx.textContent!=='') tx.textContent='';
+    return;
+  }
+  if(!L.since){ L.since=Date.now(); L.timer=setTimeout(function(){ L.timer=null; _liveCoverSync(); }, LOAD_SLOW_MS+100); }
+  const t=(Date.now()-L.since)>=LOAD_SLOW_MS?REFRESH_SLOW_TEXT:REFRESH_TEXT;
+  if(tx&&tx.textContent!==t) tx.textContent=t;
+  if(el&&el.classList.contains('hidden')) el.classList.remove('hidden');
+}
+// COMING BACK TO THE FRONT (a laptop woken, a tab switched back to, a page restored from the browser's back/forward memory). After
+// RETURN_RECONNECT_MS or more hidden the page does not wait for Firebase to notice a dead connection: it counts itself not live at
+// once (the cover, the guards and the automatic close follow) and reconnects now with the library's own network off / on, then
+// listens again so the answer is fresh; it is live again when the server has answered. A shorter absence changes nothing; before the
+// first load is over there is nothing to refresh. Writes waiting in the library are kept and sent when the network is back on.
+function _onReturn(){
+  const at=_hiddenAt; _hiddenAt=0;
+  if(!at||(Date.now()-at)<RETURN_RECONNECT_MS) return false;
+  if(!(_loadCover&&_loadCover.done)) return false;
+  _isLiveSet(false);
+  (async()=>{
+    try{ await disableNetwork(db); }catch(e){ console.warn('disableNetwork',e); }
+    try{ await enableNetwork(db); }catch(e){ console.warn('enableNetwork',e); }
+    try{ _isLiveListen(); }catch(e){ console.warn('_isLiveListen',e); }
+  })();
+  return true;
+}
+try{
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState==='hidden'){ if(!_hiddenAt) _hiddenAt=Date.now(); } else _onReturn(); });
+  window.addEventListener('pagehide', function(){ if(!_hiddenAt) _hiddenAt=Date.now(); });
+  window.addEventListener('pageshow', function(e){ if(e&&e.persisted) _onReturn(); });
+}catch(_){}
 function onSnapshot(ref, next, error) {
   let unsub = null, cancelled = false, attempt = 0;
   const path = (ref && ref.path) || '?';
@@ -11362,6 +11463,7 @@ function biddingOpenOnServer(){
 //
 // The refusal names WHAT is blocked, WHY, and WHICH button clears it - the open phase by its name (an RVA Round's included).
 function _decisionsAllowedOrExplain(what){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast(''+what+' is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return false; } // [579 · §636 · old-info] decisions: never from a page that may show old data
   if(!biddingOpenOnServer()) return true;
   const cur=Number(phasesData.currentPhase||1);
   const where=phaseName(cur);
@@ -11589,6 +11691,7 @@ window._fixLockAllWeeksInline=function(){
 // CLICK time if it moved (_decisionGuard first line of every decision onConfirm).
 function _decisionStamp(){ const cur=Number(phasesData.currentPhase||1); return {phase:cur,round:null}; } // [394 · E1] round: always null (an RVA Round is a phase of its own)
 function _decisionGuard(atOpen,user,wk){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('This action is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return false; } // [579 · §636 · old-info] decisions and bid edits: a box already open is refused at its OK while not live ([579 · §636 · fix1] L6 wording)
   const cur=Number(phasesData.currentPhase||1);
   if(cur!==atOpen.phase){
     toast('The phase changed while this dialog was open — nothing was written. Re-open the decision from the current list.','err');
@@ -14049,9 +14152,30 @@ function renderTimerDigs(){
 // at/after expiry; if none is open, the manual Close bidding step still works as before.
 // [401 · §317] The mail server sets the flag at expiry whether or not a page is open (PLAN §2.8); a page that finds the flag set, the
 // phase not completed and weeks still open locks them all once — even when the timer has since been switched off (PLAN-AMENDMENT-3 §3.11).
+// [579 · §636 · old-info] THE SERVER'S WORD BEFORE ANY LOCK (FINDINGS 1). ONE transaction reads the server's timer (a transaction always
+// asks the server; a plain getDoc can hand back this page's own copy) and says whether it shows what this page's copy (td) shows:
+//   a running timer — the timer on, the SAME last reset, still past its deadline by the server's length: true, and the biddingClosed
+//     flag is set in this same transaction when it is not set yet ('flagged');
+//   the timer off with bidding closed — the server's timer off and its flag set: true (nothing written).
+// Anything else (a ↩ Reopen, ↺ Reset Timer, timer-off or a bid's reset this page has not heard of yet; no timer document): false.
+async function _autoCloseServerSays(td){
+  const running=!!(td&&td.enabled===true&&td.lastChange), lc=td?td.lastChange:null;
+  return await _withTimeout(runTransaction(db,async(tx)=>{
+    const _s=await tx.get(timerRef); const _d=_s.exists()?_s.data():null;
+    if(!_d) return false;
+    if(!running) return (_d.biddingClosed===true&&(_d.enabled!==true||!_d.lastChange));
+    if(_d.enabled!==true||_d.lastChange!==lc) return false;
+    if(((_d.durationHours||48)*3600000)-(Date.now()-_d.lastChange)>0) return false;
+    if(_d.biddingClosed===true) return true;
+    tx.set(timerRef,{biddingClosed:true},{merge:true});
+    return 'flagged';
+  }),15000,'checking the timer on the server');
+}
 let _autoCloseFired=false;
 async function _autoCloseOnExpiry(){
   if(!_feedsAllArrived()) return;                       // [368 · §265] not on a half-loaded page — it tries again the next second
+  if(_isLive!==true) return;                            // [579 · §636 · old-info] not while the page may be showing old data — it tries again when live
+  if(_deadFeeds.size>0) return;                         // [579 · §636 · fix1] L4 nor while any feed is down (its timer copy may be old) — it tries again once the feed is back
   if(!phase1Started()) return;                          // bidding never opened
   const cur=Number(phasesData.currentPhase||1);
   if(phasesData.completedPhases?.[cur]) return;         // this phase already completed
@@ -14059,8 +14183,11 @@ async function _autoCloseOnExpiry(){
     if(_autoCloseFired) return;                         // once per page load (a week unlocked afterwards is relocked at the next open)
     _autoCloseFired=true;
     if(locksData.globalLock||mondays.every(d=>!!locksData?.weeks?.[dateKey(d)])) return; // every week already locked
-    try{ await _lockEveryWeek(); toast('Timer expired — bidding closed automatically (all weeks locked). Decide approvals/denials next.','ok'); }
-    catch(_){ _autoCloseFired=false; } // the write failed — allow a retry
+    try{
+      if(!(await _autoCloseServerSays(timerData))){ _autoCloseFired=false; return; } // [579 · §636 · old-info] the server does not say closed: nothing is locked
+      await _lockEveryWeek(); toast('Timer expired — bidding closed automatically (all weeks locked). Decide approvals/denials next.','ok');
+    }
+    catch(_){ _autoCloseFired=false; } // the read or the write failed — allow a retry
     return;
   }
   if(!timerData.enabled||!timerData.lastChange) return; // no running timer
@@ -14074,30 +14201,15 @@ async function _autoCloseOnExpiry(){
   if(_autoCloseFired) return;                           // fire once per expiry
   _autoCloseFired=true;
   try{
-    // [build 244] Re-read the timer from the server before locking. Our local mirror can lag a
-    // last-second bid that RESET (extended) the countdown; without this check that stale mirror
-    // would lock all 52 weeks under a freshly-extended timer and nothing would unlock them.
-    // One authoritative read, only at expiry (the guards above ensure it runs once, not per tick).
-    const _fresh=await _withTimeout(getDoc(timerRef),15000,'checking the timer');
-    const _td=_fresh.exists()?_fresh.data():null;
-    if(!_td||_td.enabled!==true||!_td.lastChange){ _autoCloseFired=false; return; } // timer gone/off → stand down
-    if(((_td.durationHours||48)*3600000)-(Date.now()-_td.lastChange)>0){ _autoCloseFired=false; return; } // extended in the last second → stand down
+    // [build 244 · 374 · §270 · 579 · §636 · old-info] Our local mirror can lag a last-second bid that RESET (extended) the countdown, or a
+    // ↩ Reopen bidding, ↺ Reset Timer or timer-off; a stale mirror must never lock all 52 weeks (nothing would unlock them). So
+    // NOTHING is locked until ONE transaction (_autoCloseServerSays) has read the server's timer and confirmed the SAME expiry this
+    // page counted down to; it sets the biddingClosed flag in that same transaction. Every path that opens bidding again (Begin
+    // Phase, ↩ Reopen / Start Round, ↺ Reset Timer, Reset Auction) already clears the flag.
+    const _said=await _autoCloseServerSays(timerData);
+    if(!_said){ _autoCloseFired=false; return; }       // the server's timer says otherwise → stand down; asked again next tick
     if(!allLocked) await _lockEveryWeek();
-    // [374 · §270] The flag, in ONE transaction that reads the timer again: written only while the SAME expiry still
-    // stands — timer on, the same last reset, still past its deadline, flag not yet set — so a ↩ Reopen bidding,
-    // ↺ Reset Timer or timer-off that lands in this second is never undone. Every path that opens bidding again
-    // (Begin Phase, ↩ Reopen / Start Round, ↺ Reset Timer, Reset Auction) already clears the flag.
-    let _flagged=false;
-    if(_td.biddingClosed!==true){
-      _flagged=await _withTimeout(runTransaction(db,async(tx)=>{
-        const _s=await tx.get(timerRef); const _d=_s.exists()?_s.data():null;
-        if(!_d||_d.enabled!==true||_d.lastChange!==_td.lastChange||_d.biddingClosed===true) return false;
-        if(((_d.durationHours||48)*3600000)-(Date.now()-_d.lastChange)>0) return false;
-        tx.set(timerRef,{biddingClosed:true},{merge:true});
-        return true;
-      }),15000,'closing bidding on the server');
-    }
-    if(!allLocked||_flagged) toast('Timer expired — bidding closed automatically (all weeks locked). Decide approvals/denials next.','ok');
+    if(!allLocked||_said==='flagged') toast('Timer expired — bidding closed automatically (all weeks locked). Decide approvals/denials next.','ok');
   }catch(_){ _autoCloseFired=false; }                   // read/write failed — allow a retry next tick
 }
 function startTick(){
@@ -14110,6 +14222,7 @@ function getDurationHrs(){ return timerData.durationHours||48; }
 function fmtDuration(hrs){ return hrs+"h"; }
 
 window.toggleTimerEnabled=function(){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('The timer switch is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1] L7 not from a page that may show old data
   const nv=!(timerData.enabled===true);
   // [341 · §210] ASK TWICE. Nothing is written until the second OK, and the state is re-checked then. The shared dialog
   // re-opens with OK in the same place, so its OK ignores clicks for its first second — one fast double-click cannot
@@ -14174,6 +14287,7 @@ window.biddingIsClosedFlag=biddingIsClosedFlag;
 // matters: leaving an expired timer would keep the auction closed by the OTHER server-side
 // gate (timerNotExpired), so clearing only the flag isn't enough.
 window._reopenCommit=async function(beginLine){ // [429 · O14] beginLine: the Round-begin line, shown in place of "… bidding reopened"
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('Reopen bidding is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1] L7 not from a page that may show old data
   const cur=Number(phasesData.currentPhase||1);
   const _n=Date.now();
   const owr=getTimerRules().openingWindow;
@@ -14262,6 +14376,7 @@ window._reopenRoundMonths=function(_rmMonths,_rmBeginAgain,_rmOffIn){ // [383 ·
   if(_rmAt&&_rmAt.length) _rmStep2(_rmAt); else _rmStep1(_rmAt||[]);
 };
 window.reopenBidding=function(){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('Reopen bidding is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1] L7 not from a page that may show old data
   const cur=Number(phasesData.currentPhase||1);
   // [build 261] Phase 4 rounds open only a month or two at a time — Smart Lock (FTE-based)
   // opens EVERY week with room, far more than a round wants. Route round reopens to a month
@@ -14301,6 +14416,7 @@ window.reopenBidding=function(){
 // the countdown reopens nothing a user can bid on (TIMER-REVIEW T-5), so the dialog says so and hands off to
 // ↩ Reopen bidding. Everything is re-evaluated when OK is pressed.
 window.adminResetTimer=function(){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('Reset Timer is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1] L7 not from a page that may show old data
   if(!timerData.enabled)return;
   // [319 · P-5] A completed phase or round is history: re-arming the countdown would tell the server
   // bidding is open over a board every other gate has locked.
@@ -15722,6 +15838,7 @@ function readSlotInput(wk){
 }
 
 window.saveOneSlot=async function(wk){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('Saving capacity is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1b] L7b not from a page that may show old data
   const r=readSlotInput(wk);
   if(!r.ok){toast("Enter a capacity of 0 or higher","err");return;}
   const c=readSlcInput(wk);
@@ -15798,6 +15915,8 @@ function _slotsControlsPaint(){
     else { lb.style.display=''; lb.textContent='Use lowest FTE ('+lo.toFixed(1)+')'; } }
   const rb=document.getElementById('roundDownBtn');
   if(rb){ const on=_phaseGapNow(); rb.style.opacity=on?'':'.45'; rb.setAttribute('aria-disabled',on?'false':'true'); }
+  const cb=document.getElementById('capAdjBtn'); // [579 · §636 · capacity] Capacity Adjustments: usable before Phase 1 and between phases
+  if(cb){ const on=cfgUnlockedNow(); cb.style.opacity=on?'':'.45'; cb.setAttribute('aria-disabled',on?'false':'true'); }
 }
 // [409 · §365] Use lowest FTE only FILLS the Global box; Apply to All Weeks still saves.
 window.useLowestFteSlc=function(){
@@ -15857,6 +15976,104 @@ window.roundDownCapacity=function(){
   });
 };
 
+// [579 · §636 · capacity] CAPACITY ADJUSTMENTS (Week Capacity, the button to the right of Round down capacity). Before Phase 1 and between
+// phases (cfgUnlockedNow), in the confirm box, in steps as the Phase 4 month picker: 1 the months; 2 the weeks of those months with Capacity ·
+// Taken · Available (the Week Capacity page's rows, _capacityWeekRows; Available coloured as there), every week ticked at first, and the FTE
+// to leave available; 3 the check. Set: a backup first (_backupThen); then, at the moment of action, the guards again (_feedsHealthyOrExplain -
+// the page live - and cfgUnlockedNow) and each ticked week's capacity worked out again from the data then: the FTE its approved winners hold
+// (Taken) plus the number, in tenths (integers, no drift); written to vacations/slots only (never Smart Lock Control); one Change Log line;
+// then step 2 again with the new numbers (repeat as needed). A lower number lowers the capacity, never below what is won.
+const CAP_ADJ_GAP_TEXT="Capacity Adjustments works before Phase 1 and between phases, once a phase's results are sent.";
+let _caMonths=new Set(), _caOff=new Set(), _caNum='';
+function _caF(x){ return (Math.round(Number(x)*10)/10).toFixed(1); }
+// The number typed, in tenths (an integer, 0 or more); null when none or not a number of 0 or more.
+function _caNum10(t){ const s=String(t==null?'':t).trim(); if(s==='') return null; const v=Number(s); if(!isFinite(v)||v<0) return null; return Math.round(v*10); }
+// Taken plus n tenths, worked in tenths: 2.6 + 0.4 = 3.0 exactly.
+function _caNewCap(taken,n10){ return (Math.round(Number(taken)*10)+n10)/10; }
+// "Wk 17 · Apr 25–May 1"; on a phone the "Wk 17 · " part is hidden (.ca-wn).
+function _caWkLabel(wk){ return '<span class="ca-wn">Wk '+esc(_wkNumByISO[wk]||'?')+' · </span>'+esc(_srWkShort(wk)); }
+function _caMonthOf(wk){ return Number(String(wk).slice(5,7))-1; }
+// The Week Capacity page's rows of the ticked months, and of those the weeks still ticked.
+function _caRows(){ return _capacityWeekRows().filter(r=>_caMonths.has(_caMonthOf(r.wk))); }
+function _caTicked(){ return _caRows().filter(r=>!_caOff.has(r.wk)); }
+function _caSetLabel(){ const n=_caTicked().length, v=_caNum10(_caNum); return (n&&v!==null)?('Set '+n+' week'+(n===1?'':'s')+' to '+_caF(v/10)+' FTE available'):'Set weeks'; }
+function _caInfo(){ openConfirm({title:'Capacity Adjustments',body:'<div>'+esc(CAP_ADJ_GAP_TEXT)+'</div>',okText:'OK',okOnly:true,onConfirm:()=>{}}); }
+window.openCapacityAdjustments=function(){
+  if(!_feedsHealthyOrExplain('Capacity Adjustments')) return;
+  if(!cfgUnlockedNow()){ _caInfo(); return; }
+  _caMonths=new Set(); _caOff=new Set(); _caNum='';
+  _caStep1();
+};
+// Step 1: the 12 months, a 4 x 3 grid. Next is greyed until a month is ticked.
+function _caStep1(){
+  const MF=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const MSH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  openConfirm({
+    title:'Capacity Adjustments',
+    body:'<div class="ca-step"><div>Pick the months to adjust.</div><div class="ca-months">'
+      +MF.map((n,m)=>'<label><input type="checkbox" data-m="'+m+'"'+(_caMonths.has(m)?' checked':'')+'> <span class="ca-ml">'+n+'</span><span class="ca-ms">'+MSH[m]+'</span></label>').join('')+'</div></div>',
+    okText:'Next: weeks →',
+    check:()=>{ if(!_caMonths.size) return false; },
+    onConfirm:()=>{ _caStep2(); }
+  });
+  const ok=document.getElementById('cmOk'); if(ok) ok.disabled=!_caMonths.size;
+  document.querySelectorAll('#cmBody input[data-m]').forEach(c=>{ c.onchange=()=>{ const m=Number(c.dataset.m); if(c.checked) _caMonths.add(m); else _caMonths.delete(m); const b=document.getElementById('cmOk'); if(b) b.disabled=!_caMonths.size; }; });
+}
+// Step 2's count and its Set button follow the ticks and the number.
+function _caSync(){
+  const n=_caTicked().length, c=document.getElementById('caCount'); if(c) c.textContent=n+' week'+(n===1?'':'s')+' ticked';
+  const b=document.getElementById('cmOk'); if(b){ const t=_caSetLabel(); b.textContent=t; b.disabled=(t==='Set weeks'); }
+}
+// Step 2: the weeks of the ticked months. ← Months keeps the ticks; Done closes the box.
+function _caStep2(){
+  const rows=_caRows();
+  openConfirm({
+    title:'Capacity Adjustments',
+    body:'<div class="ca-step"><div><span id="caCount"></span> — untick a week to leave it as is.</div>'
+      +'<div class="ca-wrap"><table class="ca-tbl"><thead><tr><th>Week</th><th>Capacity</th><th>Taken</th><th>Available</th></tr></thead><tbody>'
+      +rows.map(r=>'<tr><td><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-w="'+esc(r.wk)+'"'+(_caOff.has(r.wk)?'':' checked')+'> '+_caWkLabel(r.wk)+'</label></td>'
+        +'<td><b>'+_caF(r.cap)+'</b></td><td>'+_caF(r.taken)+'</td><td style="font-weight:600;color:'+(_capacityWeekOpen(r)?'#36694a':'#4a1911')+'">'+_caF(r.avail)+'</td></tr>').join('')
+      +'</tbody></table></div>'
+      +'<div class="ca-row"><label for="caNum" style="font-size:13px;font-weight:600">FTE available</label><input type="number" id="caNum" class="inp" style="width:80px;padding:4px 6px" step="0.1" min="0" value="'+esc(_caNum)+'"></div></div>',
+    okText:_caSetLabel(),
+    cancel:{text:'← Months',onClick:()=>{ _caStep1(); }},
+    alt:{text:'Done',onClick:()=>{}},
+    check:()=>{ if(!_caTicked().length||_caNum10(_caNum)===null) return false; },
+    onConfirm:()=>{ _caStep3(); }
+  });
+  document.querySelectorAll('#cmBody input[data-w]').forEach(c=>{ c.onchange=()=>{ if(c.checked) _caOff.delete(c.dataset.w); else _caOff.add(c.dataset.w); _caSync(); }; });
+  const inp=document.getElementById('caNum'); if(inp) inp.oninput=()=>{ _caNum=inp.value; _caSync(); };
+  _caSync();
+}
+// Step 3: the check, one line per week, from the data as it is now.
+function _caStep3(){
+  const ws=_caTicked(), n10=_caNum10(_caNum);
+  if(!ws.length||n10===null){ _caStep2(); return; }
+  const n=ws.length, wks=ws.map(r=>r.wk);
+  openConfirm({
+    title:'Set FTE available?',
+    body:'<div class="ca-step">'+ws.map(r=>'<div>'+_caWkLabel(r.wk)+': capacity '+_caF(r.cap)+' → '+_caF(_caNewCap(r.taken,n10))+' ('+_caF(n10/10)+' available)</div>').join('')
+      +'<div class="cmodal-info" style="margin-top:10px">A backup is saved first. Each change goes in the Change Log.</div></div>',
+    okText:'Set '+n+' week'+(n===1?'':'s'),
+    cancel:{text:'← Back',onClick:()=>{ _caStep2(); }},
+    onConfirm:()=>{ _backupThen('setting FTE available',()=>_caApply(wks,n10)); }
+  });
+}
+// The write, after the backup. The backup runs this without awaiting it, so a refused write is told here.
+async function _caApply(wks,n10){
+  if(!_feedsHealthyOrExplain('Capacity Adjustments')) return;   // the moment of action: the page live, every feed arrived
+  if(!cfgUnlockedNow()){ _caInfo(); return; }                    // …and still before Phase 1 or between phases
+  const by={}; _capacityWeekRows().forEach(r=>{ by[r.wk]=r; });
+  const ch=wks.filter(wk=>!!by[wk]).map(wk=>({wk:wk,was:by[wk].cap,cap:_caNewCap(by[wk].taken,n10)}));
+  if(!ch.length) return;
+  const updates={}; ch.forEach(c=>{ updates[c.wk]=c.cap; });
+  try{ await setDoc(slotsRef,updates,{merge:true}); }
+  catch(err){ console.error('Capacity Adjustments failed:',err); toast('Action failed: '+(err?.message||err),'err'); return; }
+  await _cfgLog('Capacity Adjustments',ch.map(c=>'Wk '+(_wkNumByISO[c.wk]||'?')+' '+_caF(c.was)+' → '+_caF(c.cap)).join('; '));
+  toast('FTE available set on '+ch.length+' week'+(ch.length===1?'':'s'),'ok');
+  _caNum=''; _caStep2();
+}
+
 // [403 · §333] Set All Standard / Summer / High-Demand Weeks: one number for every week of that kind, written to vacations/slots only
 // (never Smart Lock Control). High-demand = the ticked holiday, Spring Break and Ski Week weeks; summer = every week of the summer
 // range, a summer week ticked high-demand too (§536: it keeps the summer floor and capacity); standard = every other week — together every week of the year once. Before Phase 1 a plain confirm;
@@ -15867,6 +16084,7 @@ function _slotsKindWeeks(kind){
 }
 const SLOTS_KINDS={std:['slotsSetStd','standard'],summer:['slotsSetSum','summer'],hd:['slotsSetHd','high-demand']};
 window.setAllSlots=async function(kind){
+  if(typeof _isLive!=='undefined'&&_isLive!==true){ toast('Setting capacity is blocked — this page is reconnecting and may be showing old data. Wait for it to finish, or reload the page.','err'); return; } // [579 · §636 · fix1b] L7b not from a page that may show old data
   const k=SLOTS_KINDS[kind]; if(!k) return;
   const el=document.getElementById(k[0]), raw=(el?.value||'').trim(), n=parseFloat(raw);
   if(raw===''||isNaN(n)||n<0){ toast("Enter a capacity of 0 or higher","err"); return; }
@@ -15934,9 +16152,9 @@ window._fastAsk=function(kind,user,wk,type){
 };
 window.fastModeOn=()=>_fastMode; // exposed for testing
 
-window.openConfirm=function({title,body,okText='Confirm',danger=false,onConfirm,onCancel,alt,okOnly,check}){ // [V5-O1] check (optional): see okBtn.onclick
+window.openConfirm=function({title,body,okText='Confirm',danger=false,onConfirm,onCancel,alt,okOnly,check,cancel}){ // [V5-O1] check (optional): see okBtn.onclick
   { const _okb=document.getElementById("cmOk"); if(_okb) _okb.disabled=false; }
-  { const _cc=document.getElementById("cmCancel"); if(_cc) _cc.style.display=okOnly?'none':''; } // [429 · O10] okOnly: a box whose OK and Cancel do the same shows one button; reset on every open // [383 · §287] a dialog that greyed the OK (the unlock's typed word) never leaves it grey for the next one
+  { const _cc=document.getElementById("cmCancel"); if(_cc){ _cc.style.display=okOnly?'none':''; _cc.textContent=(cancel&&cancel.text)||'Cancel'; _cc.onclick=(cancel&&typeof cancel.onClick==='function')?(async()=>{ const cb=cancel.onClick; cmCancelCallback=null; closeConfirm(); try{ await cb(); }catch(err){ console.error('Confirm action failed:',err); try{ toast('Action failed: '+(err?.message||err),'err'); }catch(_){} } }):(()=>closeConfirm()); } } /* [579 · §636 · capacity] cancel (optional): the first button's words and action, as alt's; reset on every open */ // [429 · O10] okOnly: a box whose OK and Cancel do the same shows one button; reset on every open // [383 · §287] a dialog that greyed the OK (the unlock's typed word) never leaves it grey for the next one
   { const _ab=document.getElementById("cmAlt"); if(_ab){ if(alt&&typeof alt.onClick==='function'){ _ab.textContent=alt.text||''; _ab.className='btn '+(alt.danger?'btn-danger':'btn-ghost'); _ab.style.display=''; _ab.onclick=async()=>{ const cb=alt.onClick; cmCancelCallback=null; closeConfirm(); try{ await cb(); }catch(err){ console.error('Confirm action failed:',err); try{ toast('Action failed: '+(err?.message||err),'err'); }catch(_){} } }; } else { _ab.style.display='none'; _ab.onclick=null; } } } // [383 · §287] the optional middle button, an OK of its own (only the Begin dialogs and the month picker's step 2 pass one)
   document.getElementById("cmTitle").innerHTML=title||'Confirm';
   document.getElementById("cmBody").innerHTML=body||'';
@@ -17213,6 +17431,8 @@ window.renderCloudBackups=async function(){
 // [434 · round 2 fix build · §523–§526] 2.24, 6.18, 6.29, 6.36: a sentence or a clause added to each (tests/docs/round2-fix-build/PLAN.md §5). 195 items, as above.
 // [439 · §545] 2.24 and 6.34: a sentence appended to each (tests/docs/build-545/PLAN.md). 195 items, as above.
 // [547 · push] 7.11 added at the end of section 7: push alerts (tests/docs/push-alerts-plan/CONTRACT.md §5, §6). 196 items, [12,41,12,16,13,40,11,51].
+// [579 · §636] 2.45 (the admin page's "Refreshing…"), 2.46 (Capacity Adjustments), 3.13 (the close at 0 after the server confirms) and 7.16 (staff
+// "Refreshing…") added, each at the end of its section (tests/docs/build579-old-info-capacity/RULES-LINES.md), and in text-437/rules-text.json (rule 35).
 // Each item: n (its number), kind (new / live / term), html (its approved words), and for a live line its label, the words shown
 // when the setting gives nothing (whenEmpty) and, for the timer mode, the name of each value.
 const RULES_TEXT={sub:"How the auction works: every setting, the decision engine, and the rules staff see. Current values are read each time this page opens.",sections:[
@@ -17272,7 +17492,9 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.41","kind":"new","html":"<b>Round down capacity<\/b> (Week Capacity, between phases) — for each week with more than 1.0 and less than 2.0 FTE left, lowers the capacity by the part that no group of people on the roster can win outright; a backup first, each change in the Change Log. No outright win changes."},
 {"n":"2.42","kind":"new","html":"<b>Split weeks<\/b> (On / Off) — two people can share a week; one bids for both. Can be changed before Phase 1 and between phases. Off: no new splits; splits already made stay. On the admin's lists a split shows on the bidder's row as both sets of initials, the bidder first (AF/BC). Each person's days show with their dates (Sun–Wed (Feb 14–17)). In the Change Log a bid made for a split shows the same way, as it stood when the bid was made."},
 {"n":"2.43","kind":"new","html":"<b>Users without bids<\/b> (Dashboard) and Send Reminders leave out anyone at their bid cap, and anyone with no bid number they can use on any open week: they cannot place another bid this phase. The line and Send Reminders show only while a phase or round is open."},
-{"n":"2.44","kind":"new","html":"<b>Full-file warning<\/b> — the auction keeps each kind of record (all bids, the change log, alert settings and others) in one shared file with a size limit. When a file passes three quarters of its limit, a band across the top of every admin page says which file and how full it is; tapping it shows the file's largest entry and what to do. A full file refuses every further save to it, for everyone. Settings → File Sizes lists how full each file is."}
+{"n":"2.44","kind":"new","html":"<b>Full-file warning<\/b> — the auction keeps each kind of record (all bids, the change log, alert settings and others) in one shared file with a size limit. When a file passes three quarters of its limit, a band across the top of every admin page says which file and how full it is; tapping it shows the file's largest entry and what to do. A full file refuses every further save to it, for everyone. Settings → File Sizes lists how full each file is."},
+{"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
+{"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
@@ -17286,7 +17508,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"3.9","kind":"new","html":"With the Bidding Timer off, bidding stays open until the admin closes it."},
 {"n":"3.10","kind":"new","html":"<b>Begin Phase 1<\/b> — when Phase 1 is every week, it opens every week. When Phase 1 is high-demand weeks only, it opens each high-demand week whose remaining FTE is at or above its Smart Lock Control and locks every other week. Reopen bidding and Unlock these follow the same rule while that phase runs. Begin Phase 2 and later opens every week at or above its Smart Lock Control and locks every week below it."},
 {"n":"3.11","kind":"new","html":"At 0 the server closes bidding within a minute, whether or not an admin page is open. Turning the timer off does not reopen it; Reopen bidding does."},
-{"n":"3.12","kind":"new","html":"A colleague using browser developer tools can push the timer back without placing a bid. If the timer jumps unexpectedly, Close Phase Bidding always ends the phase."}
+{"n":"3.12","kind":"new","html":"A colleague using browser developer tools can push the timer back without placing a bid. If the timer jumps unexpectedly, Close Phase Bidding always ends the phase."},
+{"n":"3.13","kind":"new","html":"An admin page closes bidding at 0 only after re-reading the timer from the server and finding no reset since."}
 ]},
 {n:"4",title:"Competition weeks",items:[
 {"n":"4.1","kind":"new","html":"<b>What makes one.<\/b> At one moment in the phase, at least two people have a bid of this phase on the week, and their FTE plus the FTE of earlier winners is more than the week's capacity. A split week's bid counts here at the bidder's own FTE."},
@@ -17379,7 +17602,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"7.12","kind":"live","html":"In Rules &amp; Reminders this part opens with one more line, on the e-mail alerts; the welcome e-mail lists every e-mail it sends in its first part instead.","label":"Alerts"},
 {"n":"7.13","kind":"new","html":"When every alert has been viewed, on any device, opening the auction on a device clears that device's push alerts."},
 {"n":"7.14","kind":"new","html":"<b>Alerts and admin changes<\/b> — an admin change sends no \"Notify if a week opens up\" or \"Your withdrawn bid would win again\" e-mail. When an admin removal or a weaker bid could open a week, its box lists the people with either alert on that week, so the admin can message them or reset the timer."},
-{"n":"7.15","kind":"new","html":"<b>Notify if a week opens up<\/b> — a locked week can't be chosen, and is listed last. An alert can't be set for a bid that would already win on that week. It e-mails when another person's withdrawal or lowering means the bid could win — or, from a losing position, be under review."}
+{"n":"7.15","kind":"new","html":"<b>Notify if a week opens up<\/b> — a locked week can't be chosen, and is listed last. An alert can't be set for a bid that would already win on that week. It e-mails when another person's withdrawal or lowering means the bid could win — or, from a losing position, be under review."},
+{"n":"7.16","kind":"new","html":"When the page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" in place of the board, the timer and the banners until the server answers. Nothing can be saved meanwhile."}
 ]},
 {n:"8",title:"Glossary",items:[
 {"n":"8.1","kind":"term","html":"The admin's decision that a person gets the week. Possible only once bidding is closed.","term":"Approve"},
