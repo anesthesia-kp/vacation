@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 462;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 463;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -212,8 +212,9 @@ tbody tr:hover td{background:rgba(255,255,255,.02)}
 .tbl-box{background:var(--rd-surface);border-radius:20px;box-shadow:0 1px 2px color-mix(in srgb,var(--rd-shade) 8%,transparent),0 12px 30px -12px color-mix(in srgb,var(--rd-shade) 20%,transparent)}
 .st-head{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;margin:0 0 8px}.st-title{font-size:15px;font-weight:700;color:var(--t1)}.st-avg{font-size:12.5px;color:var(--t2)}.st-ctl{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap} /* [580 · §637] the Stats page */
 .st-box{overflow:auto;max-height:70vh}#panel-stats thead th{position:sticky;top:0;z-index:1}#stWeeks td:nth-child(2){white-space:nowrap} /* [581 · §639] one report's box scrolls; its column headings stay in view; a date never breaks */
-@media (max-width:560px){#panel-stats table{min-width:0}#panel-stats thead th{padding:6px 5px;letter-spacing:0}#panel-stats tbody td{padding:6px 5px}} /* [580 · §637, his §636 'closer together on the phone'] the tables fit a phone, no sideways scroll */
-@media (max-width:560px){#panel-stats #stWeeks thead th,#panel-stats #stWeeks tbody td{padding-left:3px;padding-right:3px}} /* [582 · §640] Weeks' seven columns fit a phone */
+@media (max-width:560px){#panel-stats table{min-width:0}#panel-stats thead th{padding:6px 5px;letter-spacing:0}#panel-stats tbody td{padding:6px 5px}} /* [580 · §637, his §636 'closer together on the phone'] the tables' phone spacing: People and By phase fit a phone; Weeks scrolls sideways inside its box (583); the page itself never scrolls sideways */
+@media (max-width:560px){#panel-stats #stWeeks thead th:nth-child(n+3)::before{content:'';display:block;width:6.6em}} /* [583 · §643] on a phone Weeks scrolls sideways inside its box; each figure column is at least this wide (a spacer every browser honours), so no heading goes over 2 lines */
+@media (min-width:561px){#panel-stats #stWeeks thead th:nth-child(n+3)::before{content:'';display:block;width:7.6em}} /* [583 · §643] the same on wider screens (a phone turned sideways, a tablet, a computer): no Weeks heading over 2 lines; where the table is wider than its box, the box scrolls sideways */
 .tbl-box.tbl-in{border:1px solid var(--rd-line);border-radius:12px;box-shadow:none}
 .cl-head{display:grid;grid-template-columns:90px 200px 1fr;gap:12px;background:var(--rd-tint);color:var(--rd-muted);padding:8px 12px;font-size:10px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;border-bottom:1px solid var(--rd-line)}
 #changelogBody .cl-group{margin-bottom:0}
@@ -10953,6 +10954,9 @@ window.renderCapacityPage=renderCapacityPage;
 // Interested and # of bid changes read the change log's archive of phases N and before (and the finished phases' bids); bid numbers left
 // read "After Phase N" (_statsLeft); Available = the week's capacity as set today less the FTE approved by then (residual, recorded: a
 // capacity changed since is not known). By phase is not affected by "As of" (it is already per phase).
+// # of FTE Approved (583 · §643, his "add # of FTE Approved to Weeks table and add that as a sortable option") = the FTE the week's approved
+// wins use, as of the choice: each win the person's FTE, a split week the split's blended FTE (placeFte) — the very sum Available subtracts,
+// so # of FTE Approved + Available = the week's capacity on the 0.1 FTE grid (the figure is the Capacity page's own Taken). One decimal (0 when none).
 // Every figure is read from what the page already holds (the completed phases' frozen approvals and bids, this phase's approvals and
 // bids, the splits, the change log and its archive, Users, FTE): no listener, no read and no write of its own. Wins are APPROVED wins
 // only (the Capacity page's rule, B4 / §192): a win is counted once, in the earliest phase whose approvals hold it. A split week counts
@@ -10969,7 +10973,7 @@ window.renderCapacityPage=renderCapacityPage;
 // nothing. Every name and label is escaped.
 const STATS_DEF_TEXT="Counts approved wins: every finished phase and round, plus this phase's approvals. Bids not yet approved are not counted, except in Bid numbers left (Current counts live bids, as User Bids does), # of People Interested (everyone who ever placed a bid on the week) and # of bid changes. As of a phase's end, everything is counted as it stood when that phase closed.";
 let _stPeopleSort='taken', _stWeeksSort='cal', _stAsOf='cur', _stReport='people';
-const STATS_WEEK_SORTS={appr:'people',int:'bidders',chg:'changes'};
+const STATS_WEEK_SORTS={appr:'people',fte:'fte',int:'bidders',chg:'changes'};
 window.setStatsReport=function(k){ _stReport=(k==='weeks'||k==='phases')?k:'people'; renderStatsPage(); };
 window.setStatsSort=function(t,k){ if(t==='people') _stPeopleSort=(k==='init')?'init':'taken'; else _stWeeksSort=(k==='cost'||Object.prototype.hasOwnProperty.call(STATS_WEEK_SORTS,k))?k:'cal'; renderStatsPage(); };
 window.setStatsAsOf=function(v){ _stAsOf=String(v==null?'cur':v); renderStatsPage(); };
@@ -11071,7 +11075,7 @@ function _statsWeekRows(wins,N){
     const ws=byWk[r.wk]||[], ppl=new Set(); let taken=0;
     ws.forEach(function(w){ ppl.add(w.u); if(w.sp) ppl.add(w.sp.p); taken+=placeFte(w.u,w.wk); });
     const avail=(at===null)?r.avail:Math.round((getSlots(r.wk)-taken)*10)/10; // Current: the Capacity page's own figure; as of a phase: today's capacity less the FTE approved by then
-    return {wk:r.wk,wn:r.wn,date:r.date,avail:avail,people:ppl.size,bidders:(bidders[r.wk]?bidders[r.wk].size:0),changes:changes[r.wk]||0,avgWin:_statsAvg(ws)};
+    return {wk:r.wk,wn:r.wn,date:r.date,avail:avail,people:ppl.size,fte:Math.round(taken*10)/10,bidders:(bidders[r.wk]?bidders[r.wk].size:0),changes:changes[r.wk]||0,avgWin:_statsAvg(ws)};
   });
 }
 function _statsPeopleRows(wins,N){
@@ -11129,14 +11133,14 @@ function renderStatsPage(){
   put(ph,'<div class="st-title">People</div><div class="st-avg">'+esc(_statsAvgLine(m))+'</div>'
     +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('people',this.value)",[['taken','Weeks approved'],['init','Initials']],_stPeopleSort)+'</div>');
   put(wh,'<div class="st-title">Weeks</div><div class="st-avg">'+esc('Average winning bid: '+m.allAvg)+'</div>'
-    +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('weeks',this.value)",[['cal','Calendar order'],['cost','Average winning bid'],['appr','# of People Approved'],['int','# of People Interested'],['chg','# of bid changes']],_stWeeksSort)+'</div>');
+    +'<div class="st-ctl">'+lab('Sort')+sel("setStatsSort('weeks',this.value)",[['cal','Calendar order'],['cost','Average winning bid'],['appr','# of People Approved'],['fte','# of FTE Approved'],['int','# of People Interested'],['chg','# of bid changes']],_stWeeksSort)+'</div>');
   const C=' style="text-align:center"';
   pt.innerHTML='<thead><tr><th>Person</th><th'+C+'>Weeks approved</th>'+(m.npOn?'<th'+C+'>NP bids approved</th>':'')+'<th'+C+'>Bid numbers left (of '+m.top+')</th></tr></thead><tbody>'
     +(m.people.map(function(p){ return '<tr><td><strong>'+esc(p.u)+'</strong>'+(p.name?' <span style="color:var(--t3)">'+esc(p.name)+'</span>':'')+'</td>'
       +'<td'+C+'>'+_statsNum(p.takenT)+'</td>'+(m.npOn?'<td'+C+'>'+_statsNum(p.npT)+'</td>':'')+'<td'+C+'>'+p.left+'</td></tr>'; }).join('')
       ||'<tr><td colspan="'+(m.npOn?4:3)+'" style="color:var(--t3)">No users on the roster yet.</td></tr>')+'</tbody>';
-  wt.innerHTML='<thead><tr><th>Week</th><th>Date</th><th'+C+'>Avg winning bid</th><th'+C+'># of People Approved</th><th'+C+'># of People Interested</th><th'+C+'># of bid changes</th><th'+C+'>Available</th></tr></thead><tbody>'
-    +m.weeks.map(function(r){ return '<tr><td><strong>W'+esc(r.wn)+'</strong></td><td>'+esc(r.date)+'</td><td'+C+'>'+esc(r.avgWin)+'</td><td'+C+'>'+r.people+'</td>'
+  wt.innerHTML='<thead><tr><th>Week</th><th>Date</th><th'+C+'>Avg winning bid</th><th'+C+'># of People Approved</th><th'+C+'># of FTE Approved</th><th'+C+'># of People Interested</th><th'+C+'># of bid changes</th><th'+C+'>Available</th></tr></thead><tbody>'
+    +m.weeks.map(function(r){ return '<tr><td><strong>W'+esc(r.wn)+'</strong></td><td>'+esc(r.date)+'</td><td'+C+'>'+esc(r.avgWin)+'</td><td'+C+'>'+r.people+'</td><td'+C+'>'+esc(r.fte)+'</td>'
       +'<td'+C+'>'+r.bidders+'</td><td'+C+'>'+r.changes+'</td><td'+C+'>'+esc(r.avail)+'</td></tr>'; }).join('')+'</tbody>';
   ft.innerHTML='<thead><tr><th>Phase</th><th'+C+'>Avg winning bid</th><th'+C+'>Avg # bids approved</th></tr></thead><tbody>'
     +(m.phases.map(function(r){ return '<tr><td>'+esc(r.label)+'</td><td'+C+'>'+esc(r.avgWin)+'</td><td'+C+'>'+esc(r.approved)+'</td></tr>'; }).join('')
@@ -11150,8 +11154,8 @@ window.exportStats=function(format){
   const now=new Date(), stamp=now.toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'}), asOf='As of: '+m.asOfLabel+' (People and Weeks)';
   const pCols=['Initials','Name','Weeks approved'].concat(m.npOn?['NP bids approved']:[]).concat(['Bid numbers left (of '+m.top+')']);
   const pRows=m.people.map(function(p){ return [p.u,p.name,_statsNum(p.takenT)].concat(m.npOn?[_statsNum(p.npT)]:[]).concat([String(p.left)]); });
-  const wCols=['Week #','Date','Avg winning bid','# of People Approved','# of People Interested','# of bid changes','Available'];
-  const wRows=m.weeks.map(function(r){ return ['W'+r.wn,r.date,String(r.avgWin),String(r.people),String(r.bidders),String(r.changes),String(r.avail)]; });
+  const wCols=['Week #','Date','Avg winning bid','# of People Approved','# of FTE Approved','# of People Interested','# of bid changes','Available'];
+  const wRows=m.weeks.map(function(r){ return ['W'+r.wn,r.date,String(r.avgWin),String(r.people),String(r.fte),String(r.bidders),String(r.changes),String(r.avail)]; });
   const fCols=['Phase','Avg winning bid','Avg # bids approved'];
   const fRows=m.phases.map(function(r){ return [r.label,String(r.avgWin),String(r.approved)]; });
   const blocks=[['People',_statsAvgLine(m),pCols,pRows],['Weeks','Average winning bid: '+m.allAvg,wCols,wRows],['By phase','',fCols,fRows]];
@@ -11168,7 +11172,7 @@ window.exportStats=function(format){
         (b[3].length?b[3]:[['None yet.']]).forEach(function(r){ push(r,r.map(function(){ return S_CELL; })); }); });
       const ws=XLSX.utils.aoa_to_sheet(aoa);
       styles.forEach(function(rowSt,r){ rowSt.forEach(function(s,c){ if(!s) return; const a=XLSX.utils.encode_cell({r:r,c:c}); if(!ws[a]) ws[a]={t:'s',v:''}; ws[a].s=s; }); });
-      ws['!cols']=[{wch:28},{wch:22},{wch:14},{wch:14},{wch:16},{wch:16},{wch:12}];
+      ws['!cols']=[{wch:28},{wch:22},{wch:14},{wch:14},{wch:16},{wch:16},{wch:16},{wch:12}];
       const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Stats'); XLSX.writeFile(wb,fname+'.xlsx');
       toast('Excel exported','ok');
       return;
@@ -17764,7 +17768,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.44","kind":"new","html":"<b>Full-file warning<\/b> — the auction keeps each kind of record (all bids, the change log, alert settings and others) in one shared file with a size limit. When a file passes three quarters of its limit, a band across the top of every admin page says which file and how full it is; tapping it shows the file's largest entry and what to do. A full file refuses every further save to it, for everyone. Settings → File Sizes lists how full each file is."},
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
-{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."}
+{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
