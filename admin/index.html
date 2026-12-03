@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 465;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 466;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -6451,7 +6451,7 @@ function capSentence(c,np){ // [586 · §651] np: the NP cap's sentence ("NP cap
   let firstNull=-1;
   for(let i=0;i<ps.length;i++){
     const v=nums[i];
-    if(v==null){ firstNull=i; break; }
+    if(v==null){ if(nums.slice(i+1).some(x=>x!=null)) continue; firstNull=i; break; } // [587 · §651] a phase with no limit that a capped phase follows (it has already run) is left out
     if(runs.length&&runs[runs.length-1].n===v) runs[runs.length-1].last=ps[i];
     else runs.push({n:v,last:ps[i]});
   }
@@ -6494,17 +6494,35 @@ const CAPS_DONE_TEXT='Bid caps can\'t change now — every phase has already run
 function _cbDone(p){ p=Number(p); if(!_slotRuns(p)||!phase1Started()) return false; const cur=Number(phasesData.currentPhase||1); return p===4?cur>fallPhases():p<=cur; }
 // The caps c with every finished slot at its saved cap: what the preview reads and the checks see.
 function _cbWithDone(c){ const o=Object.assign({},c), s=_savedCapsObj(_cbK()); for(const p of [1,2,3,4]) if(_cbDone(p)) o[p]=s[p]; return o; }
-// The draft's caps checked with the finished ones (the builder's message shape): lower than a finished cap, or a cap after a finished
-// phase that had none. Returns the build's answer, its caps merged.
+// [587 · §651] The most anyone holds through the phases already run, in tenths: with np false the weeks won (a split week counts each
+// person's share: its bidder's, and its partner's once won), with np true the NP weeks won (the bidder's own share, as the NP cap counts
+// them). 0 before Phase 1. No cap still to come can be lower than this, whatever the finished phases' caps were.
+function _cbFloorT(np){ if(!phase1Started()) return 0; const cur=Number(phasesData.currentPhase||1), cp=phasesData.completedPhases||{}, tot={};
+  for(const ph of Object.keys(cp)){ if(Number(ph)>cur) continue; const ap=cp[ph]?.approvals||{}, sch=cp[ph]?.schedule||{};
+    for(const wk of Object.keys(ap)){ if(!Array.isArray(ap[wk])) continue;
+      for(const u of ap[wk]){ if(np&&(sch[u]||{})[wk]!=='NP') continue; const e=splitFor(u,wk); tot[u]=(tot[u]||0)+(e?_splitShareT(e,u):10); } } }
+  if(!np) for(const e of splitsInForce(cur)){ if(e.st==='won'&&Number(e.ph)<=cur) tot[e.p]=(tot[e.p]||0)+_splitShareT(e,e.p); }
+  let m=0; for(const u in tot) if(tot[u]>m) m=tot[u]; return m; }
+// [587 · §651] "4 weeks" / "3.5 NP weeks": the tenths as the builder's lines say them.
+function _cbWonText(t,np){ const n=t/10, s=(t%10===0)?String(n):n.toFixed(1); return s+(np?(n===1?' NP week':' NP weeks'):(n===1?' week':' weeks')); }
+// [587 · §651] The builder's line under its boxes when someone has won more weeks than any finished phase's cap allows (a finished phase
+// that ran with no limit): the lowest number allowed.
+function _cbFloorLine(){ const ps=_capPhases().filter(_cbDone), sv=_savedCapsObj(_cbK()); if(!ps.length) return '';
+  const t=_cbFloorT(_cbNp), F=Math.ceil(t/10); if(!t||ps.some(p=>sv[p]!=null&&sv[p]>=F)) return ''; // a finished cap already as high: its greyed row and its refusal say it
+  return '<div class="cmodal-info">Lowest you can set: '+F+' — '+(t%10===0?'the most '+(_cbNp?'NP weeks':'weeks')+' anyone has won so far.':'someone has already won '+_cbWonText(t,_cbNp)+'.')+'</div>'; }
+// The draft's caps checked with the finished ones (the builder's message shape): no lower than a finished cap, and ([587 · §651]) no cap
+// still to come lower than the most anyone has won so far (_cbFloorT); a finished phase that ran with no limit stops nothing.
+// Returns the build's answer, its caps merged.
 function _cbDoneCheck(caps){
   const ps=_capPhases(), pname=p=>phaseShort(p), c=_cbWithDone(caps);
   if(!ps.some(_cbDone)) return {ok:true,caps:c};
-  let prev=null, prevP=null, nlP=null;
+  const t=_cbFloorT(_cbNp), F=Math.ceil(t/10); // [587 · §651]
+  let prev=null, prevP=null;
   for(const p of ps){
     const v=c[p];
-    if(v==null){ if(nlP==null) nlP=p; continue; }
-    if(nlP!=null) return {ok:false,msg:pname(nlP)+' ran with no limit, so no later phase can have a cap.'};
+    if(v==null) continue;
     if(prev!=null&&v<prev) return {ok:false,msg:'Through '+pname(p)+' can’t be lower than '+(prevP===1?'Phase 1':'Through '+pname(prevP))+' ('+prev+').'};
+    if(!_cbDone(p)&&v<F) return {ok:false,msg:'Through '+pname(p)+' can’t be lower than '+F+' — someone has already won '+_cbWonText(t,_cbNp)+'.'}; // [587 · §651]
     prev=v; prevP=p;
   }
   return {ok:true,caps:c};
@@ -6516,6 +6534,7 @@ function _cbK(){ return _cbNp?'maxNpCumulative':'maxBidsCumulative'; }
 function _cbModeOf(c){
   const ps=_capPhases(), v=ps.map(p=>c[p]);
   if(v.every(x=>x==null)) return 'none';
+  if(v.some((x,i)=>x==null&&v.slice(i+1).some(y=>y!=null))) return 'each'; // [587 · §651]
   const k=v.findIndex(x=>x==null), lim=k===-1?v.length:k;
   const firstN=v[0];
   if(firstN!=null&&v.slice(0,lim).every(x=>x===firstN)) return 'one';
@@ -6562,7 +6581,7 @@ function _cbStep2(){
   } else {
     title='A cap for each phase';
     // first "no limit" row (never Phase 1): everything from it on is no limit
-    const nlFrom=ps.find(p=>p!==ps[0]&&_cbDraft[p]==null);
+    const nlFrom=ps.find(p=>p!==ps[0]&&!_cbDone(p)&&_cbDraft[p]==null); // [587 · §651] a finished phase never greys the ones after it
     rows=ps.map(p=>{
       const dn=_cbDone(p), off=dn||(nlFrom!=null&&p>nlFrom); // [432 · B-2] a finished phase: its saved cap, greyed, not editable
       return '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--b1)'+(off?';opacity:.45':'')+'"><span style="flex:1">'+esc(p===1?'Phase 1':'Through '+pname(p))+(p===4?' <span style="color:var(--t2);font-size:12px">(all rounds)</span>':'')+'</span>'
@@ -6571,7 +6590,7 @@ function _cbStep2(){
     }).join('');
   }
   openConfirm({ title:title,
-    body:rows+'<div id="cb_prev" class="cmodal-info" style="display:none"></div><div id="cb_err" class="cmodal-danger" style="display:none"></div>'+_cbLiveWarn(),
+    body:rows+_cbFloorLine()+'<div id="cb_prev" class="cmodal-info" style="display:none"></div><div id="cb_err" class="cmodal-danger" style="display:none"></div>'+_cbLiveWarn(),
     okText:_cbNp?'Save NP caps':'Save caps', alt:{text:'← Back',onClick:()=>{ _cbRead(); _cbStep1(); }},
     onConfirm:()=>{ _cbRead(); const r=_cbBuild(); if(r.ok) return _cbSave(r.caps); _cbStep2(); } }); // a refused build: the box again, its message showing
   _cbLive();
@@ -6597,15 +6616,15 @@ function _cbBuild(){
     for(const p of ps) caps[p]=p<=_cbDraft._oneThrough?Number(_cbDraft._oneN):null;
     return _cbDoneCheck(caps); // [432 · B-2] with the finished caps
   }
-  { const nd=ps.find(p=>_cbDone(p)&&_savedCapsObj(_cbK())[p]==null); // [432 · B-2] a finished phase that ran with no limit: no later phase can have a cap
-    if(nd!=null&&ps.some(p=>p>nd&&!_cbDone(p)&&_cbDraft[p]!=null&&String(_cbDraft[p]).trim()!=='')) return {ok:false,msg:pname(nd)+' ran with no limit, so no later phase can have a cap.'}; }
   let prev=null, prevP=null, nl=false;
   for(const p of ps){
     const v=_cbDone(p)?_savedCapsObj(_cbK())[p]:_cbDraft[p]; // [432 · B-2] a finished phase: the cap it ran with
+    if(_cbDone(p)&&v==null){ caps[p]=null; continue; } // [587 · §651] a finished phase that ran with no limit: later phases may still have caps (_cbDoneCheck: none lower than the most anyone has won)
     if(v==null||nl){ caps[p]=null; nl=true; continue; } // after a phase with no limit no later phase has a cap (Q9)
     if(!okNum(v)) return {ok:false,msg:(p===1?'Phase 1':'Through '+pname(p))+': enter a whole number from 1 to 52.'};
     const n=Number(v);
     if(prev!=null&&n<prev) return {ok:false,msg:'Through '+pname(p)+' can’t be lower than '+(prevP===1?'Phase 1':'Through '+pname(prevP))+' ('+prev+').'};
+    if(!_cbDone(p)){ const t=_cbFloorT(_cbNp), F=Math.ceil(t/10); if(n<F) return {ok:false,msg:'Through '+pname(p)+' can’t be lower than '+F+' — someone has already won '+_cbWonText(t,_cbNp)+'.'}; } // [587 · §651] said at the box, before the boxes after it
     caps[p]=n; prev=n; prevP=p;
   }
   if(ps.every(p=>caps[p]==null)&&!_cbDone(ps[0])) return {ok:false,msg:_cbNp?'Enter a number for Phase 1, or choose No NP cap.':'Enter a number for Phase 1, or choose No cap.'}; // [432 · B-2] Phase 1 run: not asked
@@ -17172,8 +17191,9 @@ async function _doFullRestore(f){
     const _cbC=v=>(typeof comboNormalize==='function')?_cfgCanon(comboNormalize(v)||['1,2,3','1,2']):((v===undefined)?_cfgCanon(['1,2,3','1,2']):_cfgCanon(v)); // [FIX1 · F2] compared as the pages read them (normalised: absent, junk and today's set in any order are all today's set) · [381 · §285]
     const _slC=v=>(typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=9)?String(v):'every'; // [382 · §286] the Strict level compared as the pages read it: absent, 10 and junk are all "every numbered bid"
     const _ppC=v=>{ const n=(typeof phasePlanNormalize==='function')?phasePlanNormalize(v):null; return n?(n.fall+'|'+n.p1All):'3|false'; }; // [395 · E2] the Phases setting compared as the pages read it (phasePlanNormalize): absent and junk are 3 Fall phases, high-demand only
+    const _npcC=v=>{ const m=(v&&typeof v==='object')?v:{}; return [1,2,3,4].map(p=>{ const raw=m[p]!==undefined?m[p]:m[String(p)]; const n=(raw===undefined||raw===null||raw===''||raw==='none')?NaN:parseInt(raw,10); return (isNaN(n)||n<1)?'-':String(n); }).join(','); }; // [587 · §651] the NP caps compared as every reader that enforces them reads them (_cumNpCap): absent and every phase no limit are the same
     const _tbC=v=>(typeof v==='number'&&Number.isInteger(v)&&v>=10&&v<=16)?String(v):'10'; // [390 · §295] the bid numbers compared as the pages read them (topBidNormalize): absent and junk are 10
-    const _cfgDiff=FROZEN_CONFIG_KEYS.filter(k=>(k==='bidRuleSet')?(_rsC(_bk[k])!==_rsC(_live[k])):(k==='comboBids')?(_cbC(_bk[k])!==_cbC(_live[k])):(k==='strictThreshold')?(_slC(_bk[k])!==_slC(_live[k])):(k==='topBid')?(_tbC(_bk[k])!==_tbC(_live[k])):(k==='phasePlan')?(_ppC(_bk[k])!==_ppC(_live[k])):(_cfgCanon(_bk[k])!==_cfgCanon(_live[k]))); // [380 · §282] every other key exactly as before · [382 · §286] strictThreshold normalised
+    const _cfgDiff=FROZEN_CONFIG_KEYS.filter(k=>(k==='bidRuleSet')?(_rsC(_bk[k])!==_rsC(_live[k])):(k==='comboBids')?(_cbC(_bk[k])!==_cbC(_live[k])):(k==='strictThreshold')?(_slC(_bk[k])!==_slC(_live[k])):(k==='topBid')?(_tbC(_bk[k])!==_tbC(_live[k])):(k==='phasePlan')?(_ppC(_bk[k])!==_ppC(_live[k])):(k==='maxNpCumulative')?(_npcC(_bk[k])!==_npcC(_live[k])):(_cfgCanon(_bk[k])!==_cfgCanon(_live[k]))); // [380 · §282] every other key exactly as before · [382 · §286] strictThreshold normalised
     if(_cfgDiff.length){
       toast('Restore ABORTED — this backup was made under a different auction setup ('
         +_cfgDiff.join(', ')+') and the auction is already underway. Restoring it would mix two '
@@ -17226,6 +17246,7 @@ async function _doFullRestore(f){
       if(k==='adminSettings'&&v&&typeof v==='object'){ const _lt=((typeof adminSettings!=='undefined'&&adminSettings)||{}).topBid, _bt=v.topBid, _tn=x=>(typeof x==='number'&&Number.isInteger(x)&&x>=10&&x<=16)?String(x):'10'; if(_lt!==_bt&&_tn(_lt)===_tn(_bt)){ v={...v}; if(_lt===undefined) delete v.topBid; else v.topBid=_lt; } } // [390 · §295] as 382's: equal once normalised (absent, 10, junk) - the LIVE value is written, so the frozen key is not touched (a backup that equals live is written unchanged)
       if(k==='adminSettings'&&v&&typeof v==='object'){ const _lp=((typeof adminSettings!=='undefined'&&adminSettings)||{}).phasePlan, _bp=v.phasePlan, _pn=x=>{ const n=(typeof phasePlanNormalize==='function')?phasePlanNormalize(x):null; return n?(n.fall+'|'+n.p1All):'3|false'; }; if(_cfgCanon(_lp)!==_cfgCanon(_bp)&&_pn(_lp)===_pn(_bp)){ v={...v}; if(_lp===undefined) delete v.phasePlan; else v.phasePlan=_lp; } } // [395 · E2] as the bid numbers': equal once normalised - the LIVE value is written, so the frozen key is not touched
       if(k==='adminSettings'&&(v=(v&&typeof v==='object')?v:{})){ const _la=((typeof adminSettings!=='undefined'&&adminSettings)||{}); const _keep=(x,f)=>{ if(_la[x]!==v[x]&&f(_la[x])===f(v[x])){ v={...v}; if(_la[x]===undefined) delete v[x]; else v[x]=_la[x]; } }; // [383 · §287] the live raw value where both mean the same, so the key is not touched
+        _keep('maxNpCumulative',v=>{ const m=(v&&typeof v==='object')?v:{}; return [1,2,3,4].map(p=>{ const raw=m[p]!==undefined?m[p]:m[String(p)]; const n=(raw===undefined||raw===null||raw===''||raw==='none')?NaN:parseInt(raw,10); return (isNaN(n)||n<1)?'-':String(n); }).join(','); }); // [587 · §651] a backup without the NP caps (or with the same caps written another way): the live value is written, so the frozen key is not touched
         _keep('setupLock',()=>true); _keep('priorityLockEnabled',()=>true); // [403 fix · P1, P4] always the LIVE value, whatever the backup holds · [404 · §334 A3] read by nothing: the last-bid limit is always on · [404 · §334 A1 · A] a stored setupLock is read by nothing: the restore leaves it as it is
         for(const _k of ['bidRuleSet','strictThreshold','bidLowerings','npAllowedPhases']){ if(!Object.prototype.hasOwnProperty.call(v,_k)&&_la[_k]!==undefined){ v={...v,[_k]:_la[_k]}; } } // [404 · §334 A1 · K-Q1] the four carry the backup's value only when the backup holds one: a key it lacks keeps the live value (never removed)
         if(v.bidRuleSet==='strict'&&[1,2,3,4].some(p=>_blNorm(v.bidLowerings,p)!=='unlimited')){ v={...v,bidLowerings:{...((v.bidLowerings&&typeof v.bidLowerings==='object')?v.bidLowerings:{}),1:'unlimited',2:'unlimited',3:'unlimited',4:'unlimited'}}; } // [404 · §334 A3 · B2] Strict lands: every phase Unlimited, in this same write
@@ -17822,7 +17843,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.21","kind":"new","html":"<b>Combination bids<\/b> — which of 1/2/3, 1/2, 2/3, 3/4 and 4/5 may be used (default 1/2/3 and 1/2). A switched-off combination cannot be placed and does not compete. Locked while a phase is running."},
 {"n":"2.22","kind":"new","html":"<b>Blinded bidding<\/b> — hides other people's initials on the staff site; the admin still sees names. No effect on decisions. Default off."},
 {"n":"2.24","kind":"new","html":"<b>NP Bids by Phase<\/b> — the phases where NP bids may be placed (default Phases 3 and 4). An NP bid counts only if NP was allowed in the phase it was placed. Switching NP off for a phase that is open stops every NP bid already placed in it from counting; the confirm box says how many. Locked once the phase is complete. In the Rolling Vacation Auction, locked from a round's Complete until the next round begins."},
-{"n":"2.25","kind":"new","html":"<b>Cumulative Bid Caps<\/b> — the most weeks a person may hold through each phase: weeks won earlier plus bids placed this phase. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and after a phase with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change."},
+{"n":"2.25","kind":"new","html":"<b>Cumulative Bid Caps<\/b> — the most weeks a person may hold through each phase: weeks won earlier plus bids placed this phase. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most weeks anyone has already won, so a phase that ran with no limit can be followed by a cap."},
 {"n":"2.26","kind":"new","html":"<b>FTE Overage Amount<\/b> — how far over a week's capacity a bid can go and be Under Review instead of Losing. 0 to 2; default 0.5. Locked while a phase is running."},
 {"n":"2.27","kind":"new","html":"<b>Last Bids<\/b> (Bids &amp; decisions) — each person's last bid on each week this phase. Clear removes one: that person's next bid on that week is not measured against it. Each Clear is logged in the Change Log with the admin's initials."},
 {"n":"2.28","kind":"new","html":"<b>Allowed lowerings per phase<\/b> (under Competition weeks) — for Loose rules: how many times each person may make a bid weaker than their last bid on the week, per phase (default Unlimited, which adds no rule). Off while Strict is on. Can change at any time; lowerings already used this phase still count."},
@@ -17845,7 +17866,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
 {"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."},
-{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and after a phase with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change. The NP cap line names only the phases where NP bids can be used."}
+{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most NP weeks anyone has already won, so a phase that ran with no limit can be followed by a cap. The NP cap line names only the phases where NP bids can be used."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
