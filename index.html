@@ -17,7 +17,7 @@
    push-driven gate (adminSettings.requiredBuilds — armed by the admin page). */
 (function () {
   var PAGE = "index";  // this page's key in versions.json
-  var BUILD = 298;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 299;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; window.PAGE = PAGE; // [build 139 · GATE]
   var lastCheck = 0;
   function check() {
@@ -792,6 +792,7 @@ body{padding:max(40px,var(--sa-tt)) max(20px,var(--sa-r)) max(40px,var(--sa-b)) 
         <li>Bids that do not win are returned to you when the next phase begins.</li>
         <li id="ruleComboEx">A combined bid like 1/2/3 uses bids 1, 2, and 3 at once</li>
         <li id="ruleNpPhases">NP bids may only be used during the phases for which admin has turned them on</li>
+        <li id="ruleNpCap" style="display:none"></li><!-- [586 · §651] W1: filled by updateBidLimitRule (npCapDescription); hidden when no phase has an NP cap -->
         <li id="rulePrioLock" style="display:none">Bid priorities can only stay the same or get stronger — bid a 5 on a week, and any re-bid there must be 5 or better.</li>
         <li id="ruleSwap">To swap bids between two of your weeks, use ✎ Edit, then ⇄ Swap bids.</li><!-- [199 · §257] · [228 · §297] item 197 -->
         <li id="ruleCompWeek">A week becomes a “Competition week” once the people bidding on it at the same time have a greater combined FTE than it has available. It remains one for the rest of the phase.</li><!-- [196 · §251] his wording · [228 · §297] item 198 · [229 · §297] item 198 · [266 · §523 · S1] -->
@@ -3185,11 +3186,11 @@ function priorApprovedCount(user){
 // (null = no limit). Adapted only in which phases exist: the Fall phases 1 … F, then - with a Rolling Vacation Auction - slot 4, named
 // Phase F+1, whose rounds share one running total. '' when no running phase has a cap.
 const COUNT_LINE='Weeks won earlier and bids this phase both count.';
-function capSentence(c){
+function capSentence(c,np){ // [586 · §651] np: the NP cap's sentence ("NP cap: … NP weeks"); without it, the bid cap's, unchanged
   const F=(typeof fallPhases==='function'?fallPhases():3), rva=(typeof rvaOn!=='function'||rvaOn());
-  const sl=[1,2,3,4].filter(p=>p<=F||(p===4&&rva)), ps=sl.map(p=>p===4?F+1:p), P4=rva?F+1:null; // the stored slots that run, and the phase each is named by
+  const sl=[1,2,3,4].filter(p=>(p<=F||(p===4&&rva))&&(!np||typeof npAllowedForPhase!=='function'||npAllowedForPhase(p))), ps=sl.map(p=>p===4?F+1:p), P4=(rva&&sl.includes(4))?F+1:null; // the stored slots that run, and the phase each is named by · [586 B · §651] the NP cap's: only the slots where NP can be used (the bid cap's: unchanged)
   const pname=p=>'Phase '+p;
-  const wks=n=>n+(n===1?' week':' weeks'); // [263 · §501 R2-O3] "up to 1 week"
+  const wks=n=>n+(np?(n===1?' NP week':' NP weeks'):(n===1?' week':' weeks')); // [263 · §501 R2-O3] "up to 1 week" · [586 · §651] "up to 1 NP week"
   const nums=sl.map(p=>c[p]);
   if(nums.every(v=>v==null)) return '';
   // runs of the same number merge into the LAST phase of the run
@@ -3203,26 +3204,77 @@ function capSentence(c){
   }
   const p4tag=p=>p===P4?' (all its rounds together)':'';
   if(firstNull===-1&&runs.length===1){
-    return 'Bid cap: up to '+wks(runs[0].n)+' in total across the whole auction'+(P4!==null?' ('+pname(P4)+'’s rounds together)':'')+'.';
+    return (np?'NP cap: ':'Bid cap: ')+'up to '+wks(runs[0].n)+' in total across the whole auction'+(P4!==null?' ('+pname(P4)+'’s rounds together)':'')+'.';
   }
   const parts=runs.map((r,i)=>{
     if(i===0){
-      if(r.last===1) return 'up to '+wks(r.n)+' in Phase 1';
+      if(r.last===(np?ps[0]:1)) return 'up to '+wks(r.n)+' in '+(np?pname(r.last)+p4tag(r.last):'Phase 1'); // [586 C · §651] the NP cap's first phase NP can be used reads "in Phase N"
       return 'up to '+wks(r.n)+' in total through '+pname(r.last)+p4tag(r.last);
     }
-    return (i===1&&runs[0].last===1?r.n+' in total through ':r.n+' through ')+pname(r.last)+p4tag(r.last);
+    return (i===1&&runs[0].last===(np?ps[0]:1)?r.n+' in total through ':r.n+' through ')+pname(r.last)+p4tag(r.last); // [586 C · §651]
   });
   let s;
   if(parts.length===1) s=parts[0];
   else s=parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1];
   if(firstNull!==-1) s+=', no limit after that';
-  return 'Bid cap: '+s+'.';
+  return (np?'NP cap: ':'Bid cap: ')+s+'.';
 }
 // The Rules & Reminders line and the welcome e-mail's bullet: the sentence, then COUNT_LINE; '' when there is no cap (the line is hidden, no bullet).
 function cumulativeCapDescription(){
   const c={}; for(const p of [1,2,3,4]) c[p]=getCumulativeCap(p);
   const s=capSentence(c);
   return s?s+' '+COUNT_LINE:'';
+}
+// [586 · §651] CUMULATIVE NP CAPS. adminSettings.maxNpCumulative = {1:n,2:n,3:n,4:n}, the bid cap's shape (getCumulativeCap; read by _cumNpCap): the most NP weeks a
+// person may hold through THAT phase. What counts: NP weeks WON in earlier phases (the stored bid NP) + NP bids placed this phase (denied ones too,
+// as myCountedWeeks counts them). On a split week only the bidder's own half counts: a partner's half never counts toward the partner's NP cap
+// (§651 item 7 - it still counts toward their bid cap, unchanged). Checked when a bid BECOMES NP - a new NP bid, or a number changed to NP
+// (_npNewOver): the bid box greys NP ("Why?": npcap), and _bidCheck refuses it on the page's copy and on the server's. Any doubt: no refusal.
+const NP_COUNT_LINE='NP weeks won earlier and NP bids this phase both count.';
+function _cumNpCap(phase){ // the admin page's own name for it (one twin: npPhasesDescription reads it on both pages)
+  const m=adminSettings?.maxNpCumulative;
+  if(!m||typeof m!=='object') return null;
+  const s=settingSlot(phase), raw=m[s]!==undefined?m[s]:m[String(s)]; // an RVA Round reads the RVA slot, as getCumulativeCap
+  if(raw===undefined||raw===null||raw===''||raw==='none') return null;
+  const n=parseInt(raw,10);
+  return (isNaN(n)||n<1)?null:n;
+}
+// NP weeks this user WON in earlier phases (the bid stored with the phase's results was NP), in tenths; a won split week: the bidder's own half.
+function priorNpWonCount(user){
+  let c=0; const cp=phasesData.completedPhases||{}; const cur=Number(phasesData.currentPhase||1);
+  for(const ph of Object.keys(cp)){
+    if(Number(ph)>=cur) continue;
+    const ap=cp[ph]?.approvals||{}, sc=(cp[ph]?.schedule||{})[user]||{};
+    for(const wk of Object.keys(ap)){ if(Array.isArray(ap[wk])&&ap[wk].includes(user)&&sc[wk]==='NP') c+=(typeof _splitCapShare==='function'?_splitCapShare(user,wk):1); }
+  }
+  return Math.round(c*10)/10;
+}
+// The NP cap that applies now and what is used of it: {cap (null = no NP cap), prior, live, used}, in tenths.
+function npCapStatus(user){
+  const cap=_cumNpCap(Number(phasesData.currentPhase||1));
+  const prior=priorNpWonCount(user);
+  const live=Math.round(myCountedWeeks(user).filter(w=>data[user]&&data[user][w]==='NP').reduce((s,w)=>s+(typeof _splitCapShare==='function'?_splitCapShare(user,w):1),0)*10)/10;
+  return {cap:cap, prior:prior, live:live, used:Math.round((prior+live)*10)/10};
+}
+// Would making user's bid on wk NP put them over their NP cap? Never when the bid there is NP already (this phase); else the count plus this
+// bid's share (_newBidShare: 1, or the bidder's half of a split) over the cap, in tenths. false with no NP cap, and on any doubt.
+function _npNewOver(user,wk,noPend){
+  try{
+    const s=npCapStatus(user); if(s.cap===null||s.cap===undefined) return false;
+    if(isVisibleBid(user,wk)&&data[user]&&data[user][wk]==='NP') return false;
+    const sh=(typeof _newBidShare==='function')?_newBidShare(user,wk,noPend):1;
+    return Math.round((Number(s.used)+Number(sh)-Number(s.cap))*10)/10>0;
+  }catch(_){ return false; }
+}
+// Is user at their NP cap - would one more whole NP bid go over it? (The bid pool's NP chip.) false with no NP cap, and on any doubt.
+function _npCapFull(user){ try{ const s=npCapStatus(user); return s.cap!==null&&s.cap!==undefined&&Math.round((Number(s.used)+1-Number(s.cap))*10)/10>0; }catch(_){ return false; } }
+// The Rules & Reminders line and the welcome e-mail's bullet (W1): the NP cap sentence, then NP_COUNT_LINE; '' when no phase has an NP cap, or
+// NP is off in every phase (the line is hidden, no bullet).
+function npCapDescription(){
+  if(typeof _npAnyPhase==='function'&&!_npAnyPhase()) return '';
+  const c={}; for(const p of [1,2,3,4]) c[p]=_cumNpCap(p);
+  const s=capSentence(c,true);
+  return s?s+' '+NP_COUNT_LINE:'';
 }
 // NP allowed for a specific phase — same defaults/overrides as npAllowedNow.
 function npAllowedForPhase(ph){
@@ -3236,7 +3288,7 @@ function npAllowedForPhase(ph){
 function _anyCumCap(){ return [1,2,3,4].filter(p=>p<=(typeof fallPhases==='function'?fallPhases():3)||(p===4&&(typeof rvaOn!=='function'||rvaOn()))).some(p=>getCumulativeCap(p)!==null); } // [231 · E2] only the slots that run
 function npPhasesDescription(){
   const _sl=[1,2,3,4].filter(p=>p<=(typeof fallPhases==='function'?fallPhases():3)||(p===4&&(typeof rvaOn!=='function'||rvaOn()))), on=_sl.filter(p=>npAllowedForPhase(p)); // [231 · E2] only the slots that run
-  const tail=', with no limit on how many can be used'+(on.some(p=>getCumulativeCap(p)!==null)?' (the bid cap still applies)':'')+'.'; /* [263 · §501 R2-O4] a cap in a phase where NP can be used */ // [220 · 384 · fix round, review lane 3 L1] no cap in any phase: no cap clause (its line is hidden, plan §11e) · [229 / 393 · §297] item 195 (owner, 7:58 PM)
+  const tail=((typeof _cumNpCap==='function'&&on.some(p=>_cumNpCap(p)!==null))?'':', with no limit on how many can be used'+(on.some(p=>getCumulativeCap(p)!==null)?' (the bid cap still applies)':''))+'.'; /* [586 · §651] W2: an NP cap in a phase where NP can be used - the line ends after its phases (the NP cap line below says how many) */ /* [263 · §501 R2-O4] a cap in a phase where NP can be used */ // [220 · 384 · fix round, review lane 3 L1] no cap in any phase: no cap clause (its line is hidden, plan §11e) · [229 / 393 · §297] item 195 (owner, 7:58 PM)
   if(on.length===_sl.length) return 'NP bids can be used in any phase'+tail;
   if(!on.length) return 'NP bids are not allowed in any phase';
   const _nm=on.map(p=>p===4?(typeof fallPhases==='function'?fallPhases():3)+1:p); // [230 · E1] slot 4 is the RVA: named by its phase number
@@ -3256,6 +3308,7 @@ function updateBidLimitRule(){
   const el=document.getElementById('ruleMaxBids'); if(!el) return;
   { const _cap=cumulativeCapDescription(); el.textContent=_cap; el.style.display=_cap?'':'none'; } // [220 · §288 · plan §11e] no cap in any phase: the line is hidden
   const np=document.getElementById('ruleNpPhases'); if(np){ np.textContent=npPhasesDescription(); const _npd=_npAnyPhase()?'':'none'; if(np.style.display!==_npd) np.style.display=_npd; } // [225 · §295] NP off in every phase: hidden, kept in place (_comboRuleSync anchors on it)
+  { const nc=document.getElementById('ruleNpCap'); if(nc){ const _nct=(typeof npCapDescription==='function')?npCapDescription():''; if(nc.textContent!==_nct) nc.textContent=_nct; const _ncd=_nct?'':'none'; if(nc.style.display!==_ncd) nc.style.display=_ncd; } } // [586 · §651] W1
   const bn=document.getElementById('ruleBidNums'); if(bn){ const _bnt=bidNumbersLine(); if(bn.textContent!==_bnt) bn.textContent=_bnt; } // [225 · §295]
   const bf=document.getElementById('ruleBidFloors'); if(bf){ const _bfb=bfRulesBullets(); bf.textContent=_bfb.join(' · '); bf.style.display=_bfb.length?'':'none'; } // [build 137 · BF] · [COPY-3] no floors set = no bullet at all
   const pl=document.getElementById('rulePrioLock'); if(pl){ const _pl=prioLockBullets().join(' '); pl.textContent=_pl; pl.style.display=_pl?'':'none'; } // [build 139 · BL/COPY] · [220 · §288 · plan §11e] unlimited in every phase: the line is hidden
@@ -3335,9 +3388,9 @@ function renderBidPool(user){
   // [155 · AUD-H4] The NP chip follows the LIVE policy: green only when an NP bid could
   // actually be placed right now; otherwise a muted chip with the reason, so the pool
   // never contradicts the bid dialog (which already disables NP correctly).
-  const _npChip=!_npAnyPhase()?'':npAllowedNow() // [225 · §295] NP off in every phase: no NP chip at all · [228 · §297] item 52: the muted chip's tooltip
+  const _npChip=!_npAnyPhase()?'':(npAllowedNow()&&!(typeof _npCapFull==='function'&&_npCapFull(user))) // [225 · §295] NP off in every phase: no NP chip at all · [228 · §297] item 52: the muted chip's tooltip · [586 · §651] W5: muted at the NP cap
     ?chip('NP','rem')
-    :`<span title="No NP bids this phase" style="display:inline-block;font-weight:700;font-size:.78rem;padding:2px 9px;border-radius:7px;margin:2px;background:rgba(74,80,90,.10);color:#4a505a;border:1px solid rgba(74,80,90,.25)">NP</span>`;
+    :`<span title="${npAllowedNow()?'NP cap reached':'No NP bids this phase'}" style="display:inline-block;font-weight:700;font-size:.78rem;padding:2px 9px;border-radius:7px;margin:2px;background:rgba(74,80,90,.10);color:#4a505a;border:1px solid rgba(74,80,90,.25)">NP</span>`;
   const remHtml=(pool.remaining.length?pool.remaining.map(n=>chip(n,'rem')).join(''):'<span style="color:#4a505a;font-size:.8rem">None</span>')+_npChip; // [229 · §297] item 7: the card's two labels below, "Bids Remaining" and "Bids Used"
   box.innerHTML=`
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
@@ -4797,7 +4850,8 @@ document.addEventListener('click',_whyClick);
 // [405 · §343, his 9:36 PM "all as recommended"] THE BID BOX'S REASON LINES R1–R11 and the fallback - the words after "N — ", word for word.
 // R1 week · R2 won · R3 held · R4 floor · R5 np · R6 low · R7 in · R8 left · R9 down · R10 moved · R11 combo ("uses 3, which is on Week 9") · the fallback (the check could not tell)
 const NA_WHY={week:(w,n)=>"on your other week"+(n===1?"":"s")+" ("+w+"). To use one here, change that week's bid first.", won:(w,ph)=>"won "+w+" in "+ph+", so it can't be used again.", held:"taken back by the admin for this auction.", floor:(k,f)=>"this "+k+" week needs "+f+" or better.", np:ph=>"not allowed in "+ph+".", low:b=>"weaker than your last bid here ("+b+"), and you have no lowerings left.", in:b=>"weaker than this competition week's minimum new bid of "+b+".", left:b=>"weaker than the last bid that was on this week ("+b+").", down:b=>"your bid here can only be weakened to a bid that still wins and is no weaker than the lowest winning bid ("+b+").", down0:b=>"your "+b+" is the weakest winning bid on this competition week, so it can't be weakened.", tip:"your bid would make this a competition week, so it must match or beat the weakest winning or under-review bid here.", moved:w=>"a bid moved here can't be lowered this "+w+".", combo:(n,c)=>"uses "+n+", which "+c+".", unknown:"not available right now."};
-const NA_WHY_ORDER=['week','won','held','floor','np','low','in','left','down','moved','combo','unknown'];
+const NA_WHY_NPCAP=(n,ph)=>"you've reached your NP cap of "+n+" through "+ph+"."; // [586 · §651] W3: the "Why?" words for an NP greyed at the NP cap (NA_WHY's own line left as it is)
+const NA_WHY_ORDER=['week','won','held','floor','np','npcap','low','in','left','down','moved','combo','unknown'];
 // The numbers of one line in ladder order: three or more whole numbers in a row are a run ("6–10, NP").
 function _naNums(ls){
   const out=[]; let i=0;
@@ -4835,6 +4889,7 @@ function _naWhyLines(off,why){
         else if(u.r==='held'){ add('held','',lbl,NA_WHY.held); continue; }
       } else if(rec&&rec.r==='floor'){ const t=NA_WHY.floor(weekMeta[wk]&&weekMeta[wk].highPriorityOnly?'high-demand':'summer',rec.f); add('floor',t,lbl,t); continue; }
       else if(rec&&rec.r==='np'){ add('np','',lbl,NA_WHY.np(phaseShort(Number(phasesData.currentPhase||1)))); continue; }
+      else if(rec&&rec.r==='npcap'&&typeof npCapStatus==='function'){ const _nc=npCapStatus(user).cap; if(_nc!==null&&_nc!==undefined){ add('npcap','',lbl,NA_WHY_NPCAP(_nc,phaseShort(Number(phasesData.currentPhase||1)))); continue; } } // [586 · §651] W3
       else if(rec&&rec.r==='low'&&why.cap!==undefined&&why.cap!==null){ add('low','',lbl,NA_WHY.low(bidLbl(why.cap))); continue; }
       else if(rec&&rec.r==='ww'){
         if((rec.why==='in'||rec.why==='left')&&minB()!==null){ add(rec.why,'',lbl,NA_WHY[rec.why](bidLbl(minB()))); continue; }
@@ -5197,7 +5252,7 @@ function openPriorityModal(wk){
     // strong as the floor. NP is the weakest bid, so any numeric floor disables it too.
     const _bfF=bfFloorFor(wk);
     if(v!=="NP"&&!bfAllows(_bfParse(v),_bfF)){opt.disabled=true;_na.by[v]={r:'floor',f:_bfF};return;} // [405 · §342 · plan S1] the reason, where it greys
-    if(v==="NP"){opt.disabled=_blCapBlocks||_bfF!=='none'||!npAllowedNow(); if(opt.disabled) _na.by[v]=!npAllowedNow()?{r:'np'}:(_bfF!=='none'?{r:'floor',f:_bfF}:{r:'low'}); return;} // [266 · §524 · S3] the reason: not allowed in this phase, then the floor, then the lowering // NP: below any numeric floor; and only in admin-enabled phases · [405 · §342 · plan S1] the first term that holds is the reason
+    if(v==="NP"){const _npc=(typeof _npNewOver==='function')&&_npNewOver(user,wk)===true; opt.disabled=_blCapBlocks||_bfF!=='none'||!npAllowedNow()||_npc; if(opt.disabled) _na.by[v]=!npAllowedNow()?{r:'np'}:(_bfF!=='none'?{r:'floor',f:_bfF}:(_blCapBlocks?{r:'low'}:{r:'npcap'})); return;} /* [586 · §651] W3: at the NP cap, last */ // [266 · §524 · S3] the reason: not allowed in this phase, then the floor, then the lowering // NP: below any numeric floor; and only in admin-enabled phases · [405 · §342 · plan S1] the first term that holds is the reason
     if(v.indexOf(',')>=0){ // [217 · §285] any combination (never saved: the same two, 1,2 and 1,2,3)
       const nums=v.split(',').map(Number);
       const _u=nums.filter(n=>used.includes(n)), _c=!_u.length&&_blCapBlocks&&priorityScore(nums)>capScore; // [405 · §342 · plan S1] the same two checks, in the same order
@@ -5341,6 +5396,7 @@ function _bidCheck(user,wk,val,noPend){ // [249 · S2b · his 9 Nov 2026 9:54 PM
   { const _po=(typeof _spPartnerOver==='function')?_spPartnerOver(user,wk,noPend):''; if(_po) return no('center',_po,true); } // [249 · S2b · §381] A: the partner's cap (a split in force), shown as W9
   { const _ob=(typeof _spOwnOfferBlock==='function')?_spOwnOfferBlock(user,wk):''; if(_ob) return no('center',_ob,true); } // [§545 2] a new bid or a move in; the server's re-check too
   if(val==="NP"&&!npAllowedNow()) return no('center',"NP bids aren't allowed in "+phaseShort(Number(phasesData.currentPhase||1))+".",true);
+  if(val==="NP"&&!noPend&&typeof _npNewOver==='function'&&_npNewOver(user,wk,noPend)===true) return no('center',"You've reached your NP cap.",true); // [586 · §651] W4: a new NP bid or a number changed to NP, over the NP cap - never a move (noPend: _mvGate), which adds no NP bid
   // [217 · §285] W6: a combination the admin does not allow is refused (a stale page, a hand-edited list) - on the page's copy and on the server's.
   if(val!=="NP"&&typeof comboAllowed==='function'&&!comboAllowed(String(val).split(',').map(p=>parseInt(p.trim())).filter(p=>!isNaN(p)))) return no('center',"That combination bid is not available in this auction.",true);
   // [226 · §295] W4: a single bid number above the admin's highest is refused (a stale page, a hand-edited list) - on the page's copy and on the server's, as W6.
@@ -10062,6 +10118,7 @@ ${bullets([
   ...((typeof comboSet!=='function'||comboSet().length)?[`A combined bid like 1/2/3 uses bids 1, 2, and 3 at once`]:[]), // [280 · §564] only while some combination is allowed (as on the page)
   ...((typeof comboRulesBullets==='function')?comboRulesBullets():[]), // [217 · §285] W9: one line, only when the allowed set is not today's; word for word as on the page
   ...((typeof _npAnyPhase!=='function'||_npAnyPhase())?[npPhasesDescription()]:[]), // [225 · §295] no NP line when NP is off in every phase (typeof = sandbox convention)
+  ...((typeof npCapDescription==='function')?[npCapDescription()].filter(Boolean):[]), // [586 · §651] W1: the NP cap line, word for word as on the page; none without an NP cap
   ...prioLockBullets(), // [build 139 · BL/COPY] Option A wording, allowance-derived
   `To swap bids between two of your weeks, use ✎ Edit, then ⇄ Swap bids.`, // [199 · §257] word for word as on the page
   `A week becomes a “Competition week” once the people bidding on it at the same time have a greater combined FTE than it has available. It remains one for the rest of the phase.`, // [266 · §523 · S1] · [229 · §297] item 198 · [196 · §251] the welcome e-mail carries every rule (owner, 7 Oct 2026) - the two competition lines, word for word as on the page

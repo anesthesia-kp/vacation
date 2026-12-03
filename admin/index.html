@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 464;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 465;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -1191,6 +1191,15 @@ thead th{color:var(--t2)}
             <div class="trow-desc">Phases where NP bids are allowed. A change affects new bids only.</div>
           </div>
           <div id="npPhaseToggles" style="display:flex;gap:22px;flex-wrap:wrap"></div>
+        </div>
+      </div>
+      <!-- [586 · §651] CUMULATIVE NP CAPS: adminSettings.maxNpCumulative - the bid caps' shape, builder and locks (openCapsBuilder(true)); W6: directly below NP Bids by Phase -->
+      <div class="card">
+        <div class="card-title">Cumulative NP Caps (max NP weeks per user)</div>
+        <div class="trow" style="align-items:flex-start;flex-direction:column;gap:10px">
+          <div class="trow-label" id="npCapsSum"></div><!-- one summary line (capSentence with np), painted by _populateCapsFromSaved -->
+          <button class="btn btn-ghost" id="npcap1" onclick="openCapsBuilder(true)">Change NP caps</button><!-- id npcap1: the card's anchor (RUN_LOCK_CARDS, the guided review) -->
+          <div id="npCapsMsg" style="font-size:11px;color:var(--t2)"></div>
         </div>
       </div>
       <!-- SPLIT WEEKS [411 · split weeks, §371] the switch (adminSettings.splitWeeksOn, missing = Off): toggleSplitWeeks, painted by
@@ -3254,7 +3263,7 @@ function _acCheckRemote(settings){
 // stay IDENTICAL to frozenConfigKeys() in firestore.rules — a pin test compares the two
 // files and goes red if they ever drift. [404 · §334 A1 · B] Strict / Loose (bidRuleSet), the Strict level (strictThreshold), Allowed lowerings
 // (bidLowerings) and NP by phase (npAllowedPhases) are NOT frozen: they change at any time (his 3 Nov 2026 6:21 AM).
-const FROZEN_CONFIG_KEYS=['auctionConfig','bidFloors','maxBidsPerPhase','maxBidsCumulative','reviewThreshold','comboBids','topBid','phasePlan']; // [395 · E2] the Phases card, frozen like the bid numbers · [390 · §295] the bid numbers are frozen like the combination bids · [381 · §285] the combination bids are frozen (his Q3) · [404 · FIX2] the rule set and the Strict level are not: they change at any time (§334 B) - IDENTICAL to frozenConfigKeys() in firestore.rules
+const FROZEN_CONFIG_KEYS=['auctionConfig','bidFloors','maxBidsPerPhase','maxBidsCumulative','maxNpCumulative','reviewThreshold','comboBids','topBid','phasePlan']; // [395 · E2] the Phases card, frozen like the bid numbers · [390 · §295] the bid numbers are frozen like the combination bids · [381 · §285] the combination bids are frozen (his Q3) · [404 · FIX2] the rule set and the Strict level are not: they change at any time (§334 B) - IDENTICAL to frozenConfigKeys() in firestore.rules
 // Stable stringify (sorted keys, recursive) so two configs compare by CONTENT — Firestore
 // gives no key-order guarantee, and a false "different" would wrongly abort a restore.
 function _cfgCanon(v){
@@ -4433,11 +4442,12 @@ function _atBidCap(u){ const cap=_cumCap(Number(phasesData.currentPhase||1)); if
 function _noUsableBid(u){
   if(!Array.isArray(mondays)||!mondays.length) return false;
   const pool=adminBidPoolInfo(u).remaining;
+  const _npFull=(typeof _cumNpCap==='function')&&(()=>{ const c=_cumNpCap(Number(phasesData.currentPhase||1)); return c!==null&&_adminPriorNpWonT(u)+_adminLiveNpT(u)+10>c*10; })(); // [586 · §651] at the NP cap: NP is not a usable bid
   for(const d of mondays){ const wk=dateKey(d);
     if(locksData&&locksData.weeks&&locksData.weeks[wk]) continue;
     if(getPriorPhaseWinners(wk).has(u)) continue;
     if(typeof splitsAsPartner==='function'&&splitsAsPartner(u,wk).length) continue;
-    if(!adminFloorFatal(u,wk,'NP')) return false;
+    if(!_npFull&&!adminFloorFatal(u,wk,'NP')) return false;
     if(pool.some(n=>!adminFloorFatal(u,wk,String(n)))) return false;
   }
   return true;
@@ -6430,9 +6440,9 @@ window.toggleGlobalLock=function(){
 // [429 · O7 · §475/§476] THE ONE CAP SENTENCE — a port of CAP-BUILDER-TEST.html's capSentence (approved), the same words as the staff page's
 // twin for the same stored caps. c = {1:n|null, 2:…, 3:…, 4:…}; the phases are the slots that run (1 … F, and 4 = the RVA, named Phase F+1).
 function _capPhases(){ return [1,2,3,4].filter(_slotRuns); }
-function capSentence(c){
-  const wks=n=>n+(n===1?' week':' weeks'); // [R2-O3 · §501] a cap of 1 reads "1 week"
-  const ps=_capPhases();
+function capSentence(c,np){ // [586 · §651] np: the NP cap's sentence ("NP cap: … NP weeks"); without it, the bid cap's, unchanged
+  const wks=n=>n+(np?(n===1?' NP week':' NP weeks'):(n===1?' week':' weeks')); // [R2-O3 · §501] a cap of 1 reads "1 week" · [586 · §651] "1 NP week"
+  const ps=_capPhases().filter(p=>!np||typeof npAllowedForPhase!=='function'||npAllowedForPhase(p)); // [586 B · §651] the NP cap's: only the slots where NP can be used (the bid cap's: unchanged)
   const pname=p=>phaseShort(p);
   const nums=ps.map(p=>c[p]);
   if(nums.every(v=>v==null)) return '';
@@ -6447,40 +6457,43 @@ function capSentence(c){
   }
   const p4tag=p=>p===4?' (all its rounds together)':'';
   if(firstNull===-1&&runs.length===1){
-    return 'Bid cap: up to '+wks(runs[0].n)+' in total across the whole auction'+(ps.includes(4)?' ('+pname(4)+'’s rounds together)':'')+'.';
+    return (np?'NP cap: ':'Bid cap: ')+'up to '+wks(runs[0].n)+' in total across the whole auction'+(ps.includes(4)?' ('+pname(4)+'’s rounds together)':'')+'.';
   }
   const parts=runs.map((r,i)=>{
     if(i===0){
-      if(r.last===1) return 'up to '+wks(r.n)+' in Phase 1';
+      if(r.last===(np?ps[0]:1)) return 'up to '+wks(r.n)+' in '+(np?pname(r.last)+p4tag(r.last):'Phase 1'); // [586 C · §651] the NP cap's first phase NP can be used reads "in Phase N"
       return 'up to '+wks(r.n)+' in total through '+pname(r.last)+p4tag(r.last);
     }
-    return (i===1&&runs[0].last===1?r.n+' in total through ':r.n+' through ')+pname(r.last)+p4tag(r.last);
+    return (i===1&&runs[0].last===(np?ps[0]:1)?r.n+' in total through ':r.n+' through ')+pname(r.last)+p4tag(r.last); // [586 C · §651]
   });
   let s;
   if(parts.length===1) s=parts[0];
   else s=parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1];
   if(firstNull!==-1) s+=', no limit after that';
-  return 'Bid cap: '+s+'.';
+  return (np?'NP cap: ':'Bid cap: ')+s+'.';
 }
 const COUNT_LINE='Weeks won earlier and bids this phase both count.';
-function _savedCaps(){ const m=adminSettings?.maxBidsCumulative||{}; return [1,2,3,4].map(p=>{ const raw=m[p]!==undefined?m[p]:m[String(p)]; return (raw===undefined||raw===null||raw===''||raw==='none')?null:Number(raw); }); }
+const NP_COUNT_LINE='NP weeks won earlier and NP bids this phase both count.'; // [586 · §651] twin of the staff page's
+function _savedCaps(k){ const m=adminSettings?.[k||'maxBidsCumulative']||{}; /* [586 · §651] k: the setting (absent = the bid caps) */ return [1,2,3,4].map(p=>{ const raw=m[p]!==undefined?m[p]:m[String(p)]; return (raw===undefined||raw===null||raw===''||raw==='none')?null:Number(raw); }); }
 // The stored caps as the sentence reads them, parsed as every reader that enforces them parses a slot (_cumCap): a whole number 1+, else no limit.
-function _savedCapsObj(){ const m=adminSettings?.maxBidsCumulative||{}, o={}; for(const p of [1,2,3,4]){ const raw=m[p]!==undefined?m[p]:m[String(p)]; const n=(raw===undefined||raw===null||raw===''||raw==='none')?NaN:parseInt(raw,10); o[p]=(isNaN(n)||n<1)?null:n; } return o; }
+function _savedCapsObj(k){ const m=adminSettings?.[k||'maxBidsCumulative']||{}, o={}; /* [586 · §651] k: the setting (absent = the bid caps) */ for(const p of [1,2,3,4]){ const raw=m[p]!==undefined?m[p]:m[String(p)]; const n=(raw===undefined||raw===null||raw===''||raw==='none')?NaN:parseInt(raw,10); o[p]=(isNaN(n)||n<1)?null:n; } return o; }
 // The caps card's line and the guided review's value: the sentence and the count line, or no cap.
-function _capsSummaryLine(c){ const s=capSentence(c||_savedCapsObj()); return s?s+' '+COUNT_LINE:'No bid cap: any number of weeks can be won.'; }
+function _capsSummaryLine(c,np){ const s=capSentence(c||_savedCapsObj(np?'maxNpCumulative':undefined),np); return s?s+' '+(np?NP_COUNT_LINE:COUNT_LINE):(np?'No NP cap: any number of NP weeks can be won.':'No bid cap: any number of weeks can be won.'); } // [586 · §651] np: the NP caps card's line
 // The card's summary line (on load, on every settings snapshot).
-function _populateCapsFromSaved(){ const el=document.getElementById('capsSum'); if(el){ const t=_capsSummaryLine(); if(el.textContent!==t) el.textContent=t; } }
+function _populateCapsFromSaved(){ const el=document.getElementById('capsSum'); if(el){ const t=_capsSummaryLine(); if(el.textContent!==t) el.textContent=t; } const ne=document.getElementById('npCapsSum'); if(ne){ const t=_capsSummaryLine(null,true); if(ne.textContent!==t) ne.textContent=t; } } // [586 · §651] and the NP caps card
 // [429 · O7 · §476] THE CAPS BUILDER, as on CAP-BUILDER-TEST.html: step 1 the kind (No cap · One cap, then no limit · A cap for each phase), step 2
 // the number(s) with a live preview, Save caps. It refuses with a message, never a silent change, and writes the same stored shape
 // ({1..4: n|null}, _slotKeep), so nothing that enforces the caps changes. Locked while a phase is running.
 const CAPS_LOCKED_TEXT='Bid caps are locked while a phase is running — editable between phases, once results are sent.';
+const NP_CAPS_LOCKED_TEXT='NP caps are locked while a phase is running — editable between phases, once results are sent.'; // [586 · §651]
+const NP_CAPS_DONE_TEXT='NP caps can\'t change now — every phase has already run with its cap.'; // [586 · §651]
 const CAPS_DONE_TEXT='Bid caps can\'t change now — every phase has already run with its cap.'; // [432 · R1-3 + B-2 · §511, §517]
 // [432 · R1-3 + B-2 · §511, §517] A FINISHED cap slot: one that runs and whose phase has begun (slot 4: a round of it has begun). Finished
 // slots keep the caps they ran with: shown greyed, never edited or written; the draft is checked together with them (Rules 2.25). Before
 // Phase 1 none is finished.
 function _cbDone(p){ p=Number(p); if(!_slotRuns(p)||!phase1Started()) return false; const cur=Number(phasesData.currentPhase||1); return p===4?cur>fallPhases():p<=cur; }
 // The caps c with every finished slot at its saved cap: what the preview reads and the checks see.
-function _cbWithDone(c){ const o=Object.assign({},c), s=_savedCapsObj(); for(const p of [1,2,3,4]) if(_cbDone(p)) o[p]=s[p]; return o; }
+function _cbWithDone(c){ const o=Object.assign({},c), s=_savedCapsObj(_cbK()); for(const p of [1,2,3,4]) if(_cbDone(p)) o[p]=s[p]; return o; }
 // The draft's caps checked with the finished ones (the builder's message shape): lower than a finished cap, or a cap after a finished
 // phase that had none. Returns the build's answer, its caps merged.
 function _cbDoneCheck(caps){
@@ -6498,7 +6511,8 @@ function _cbDoneCheck(caps){
 }
 // A caps map about to be written: a finished slot keeps its stored raw value (or stays absent), as _slotKeep keeps a slot that does not run.
 function _cbKeepDone(stored,obj){ const m=(stored&&typeof stored==='object')?stored:{}, o=Object.assign({},obj); [1,2,3,4].forEach(k=>{ if(!_cbDone(k)) return; const raw=m[k]!==undefined?m[k]:m[String(k)]; if(raw===undefined) delete o[k]; else o[k]=raw; }); return o; }
-let _cbMode=null, _cbDraft=null;
+let _cbMode=null, _cbDraft=null, _cbNp=false; // [586 · §651] _cbNp: the builder is editing the NP caps (openCapsBuilder(true)); false = the bid caps, as always
+function _cbK(){ return _cbNp?'maxNpCumulative':'maxBidsCumulative'; }
 function _cbModeOf(c){
   const ps=_capPhases(), v=ps.map(p=>c[p]);
   if(v.every(x=>x==null)) return 'none';
@@ -6507,10 +6521,11 @@ function _cbModeOf(c){
   if(firstN!=null&&v.slice(0,lim).every(x=>x===firstN)) return 'one';
   return 'each';
 }
-window.openCapsBuilder=function(){
-  if(!cfgUnlockedNow()){ toast(CAPS_LOCKED_TEXT,'err'); return; } // [build 268 · FRZ8/GAP]
-  if(_capPhases().every(_cbDone)){ toast(CAPS_DONE_TEXT,'err'); return; } // [432 · R1-3 + B-2] every phase has run with its cap: nothing opens
-  const saved=_savedCapsObj();
+window.openCapsBuilder=function(np){
+  _cbNp=np===true; // [586 · §651]
+  if(!cfgUnlockedNow()){ toast(_cbNp?NP_CAPS_LOCKED_TEXT:CAPS_LOCKED_TEXT,'err'); return; } // [build 268 · FRZ8/GAP]
+  if(_capPhases().every(_cbDone)){ toast(_cbNp?NP_CAPS_DONE_TEXT:CAPS_DONE_TEXT,'err'); return; } // [432 · R1-3 + B-2] every phase has run with its cap: nothing opens
+  const saved=_savedCapsObj(_cbK());
   _cbMode=_cbModeOf(saved); _cbDraft={...saved};
   // the "one cap" draft: its number and its last phase
   const ps=_capPhases(), v=ps.map(p=>saved[p]); const k=v.findIndex(x=>x==null);
@@ -6520,8 +6535,8 @@ window.openCapsBuilder=function(){
 function _cbLiveWarn(){ return phase1Started()?'<div class="cmodal-warn" style="margin-top:8px">Applies from the next phase on, as soon as you save.</div>':''; }
 function _cbStep1(){
   const ch=(m,t,s)=>'<button type="button" onclick="_cbPick(\''+m+'\')" style="display:block;width:100%;text-align:left;border:1.5px solid '+(_cbMode===m?'var(--t1)':'var(--b1)')+';background:'+(_cbMode===m?'var(--s2)':'transparent')+';border-radius:12px;padding:10px 12px;margin:0 0 8px;cursor:pointer;color:var(--t1)"><b style="display:block">'+t+'</b><span style="color:var(--t2);font-size:12px">'+s+'</span></button>';
-  openConfirm({ title:'Change caps',
-    body:ch('none','No cap','Any number of weeks can be won.')
+  openConfirm({ title:_cbNp?'Change NP caps':'Change caps',
+    body:(_cbNp?ch('none','No NP cap','Any number of NP weeks can be won.'):ch('none','No cap','Any number of weeks can be won.'))
       +ch('one','One cap, then no limit','One number through a chosen phase.')
       +ch('each','A cap for each phase','A number for each phase; each at least the one before.'),
     okText:_cbMode==='none'?'Next':'Next →',
@@ -6530,9 +6545,9 @@ function _cbStep1(){
 window._cbPick=function(m){ _cbMode=m; _cbStep1(); };
 const _cbNONE={1:null,2:null,3:null,4:null};
 function _cbStepNone(){
-  openConfirm({ title:'No cap',
-    body:'<div id="cb_prev" class="cmodal-info">'+esc('Preview: '+_capsSummaryLine(_cbWithDone(_cbNONE)))+'</div>'+_cbLiveWarn(),
-    okText:'Save caps', alt:{text:'← Back',onClick:()=>_cbStep1()},
+  openConfirm({ title:_cbNp?'No NP cap':'No cap',
+    body:'<div id="cb_prev" class="cmodal-info">'+esc('Preview: '+_capsSummaryLine(_cbWithDone(_cbNONE),_cbNp))+'</div>'+_cbLiveWarn(),
+    okText:_cbNp?'Save NP caps':'Save caps', alt:{text:'← Back',onClick:()=>_cbStep1()},
     onConfirm:()=>_cbSave({..._cbNONE}) });
 }
 function _cbStep2(){
@@ -6542,7 +6557,7 @@ function _cbStep2(){
     const po=ps.filter(p=>!_cbDone(p)); // [432 · R1-3] "through" offers only the phases not yet run
     if(!po.includes(_cbDraft._oneThrough)) _cbDraft._oneThrough=po[po.length-1];
     title='One cap, then no limit';
-    rows='<div style="display:flex;align-items:center;gap:10px;padding:7px 0"><span>Up to</span><input type="number" id="cb_oneN" class="inp" style="width:74px" min="1" max="52" inputmode="numeric" value="'+esc(String(_cbDraft._oneN))+'" oninput="_cbLive()"><span>weeks through</span></div>'
+    rows='<div style="display:flex;align-items:center;gap:10px;padding:7px 0"><span>Up to</span><input type="number" id="cb_oneN" class="inp" style="width:74px" min="1" max="52" inputmode="numeric" value="'+esc(String(_cbDraft._oneN))+'" oninput="_cbLive()"><span>'+(_cbNp?'NP weeks':'weeks')+' through</span></div>'
       +'<div style="display:flex;align-items:center;gap:10px;padding:7px 0"><select id="cb_oneT" class="sel" onchange="_cbLive()">'+po.map(p=>'<option value="'+p+'"'+(p===_cbDraft._oneThrough?' selected':'')+'>'+esc(pname(p))+'</option>').join('')+'</select></div>';
   } else {
     title='A cap for each phase';
@@ -6557,7 +6572,7 @@ function _cbStep2(){
   }
   openConfirm({ title:title,
     body:rows+'<div id="cb_prev" class="cmodal-info" style="display:none"></div><div id="cb_err" class="cmodal-danger" style="display:none"></div>'+_cbLiveWarn(),
-    okText:'Save caps', alt:{text:'← Back',onClick:()=>{ _cbRead(); _cbStep1(); }},
+    okText:_cbNp?'Save NP caps':'Save caps', alt:{text:'← Back',onClick:()=>{ _cbRead(); _cbStep1(); }},
     onConfirm:()=>{ _cbRead(); const r=_cbBuild(); if(r.ok) return _cbSave(r.caps); _cbStep2(); } }); // a refused build: the box again, its message showing
   _cbLive();
 }
@@ -6582,38 +6597,39 @@ function _cbBuild(){
     for(const p of ps) caps[p]=p<=_cbDraft._oneThrough?Number(_cbDraft._oneN):null;
     return _cbDoneCheck(caps); // [432 · B-2] with the finished caps
   }
-  { const nd=ps.find(p=>_cbDone(p)&&_savedCapsObj()[p]==null); // [432 · B-2] a finished phase that ran with no limit: no later phase can have a cap
+  { const nd=ps.find(p=>_cbDone(p)&&_savedCapsObj(_cbK())[p]==null); // [432 · B-2] a finished phase that ran with no limit: no later phase can have a cap
     if(nd!=null&&ps.some(p=>p>nd&&!_cbDone(p)&&_cbDraft[p]!=null&&String(_cbDraft[p]).trim()!=='')) return {ok:false,msg:pname(nd)+' ran with no limit, so no later phase can have a cap.'}; }
   let prev=null, prevP=null, nl=false;
   for(const p of ps){
-    const v=_cbDone(p)?_savedCapsObj()[p]:_cbDraft[p]; // [432 · B-2] a finished phase: the cap it ran with
+    const v=_cbDone(p)?_savedCapsObj(_cbK())[p]:_cbDraft[p]; // [432 · B-2] a finished phase: the cap it ran with
     if(v==null||nl){ caps[p]=null; nl=true; continue; } // after a phase with no limit no later phase has a cap (Q9)
     if(!okNum(v)) return {ok:false,msg:(p===1?'Phase 1':'Through '+pname(p))+': enter a whole number from 1 to 52.'};
     const n=Number(v);
     if(prev!=null&&n<prev) return {ok:false,msg:'Through '+pname(p)+' can’t be lower than '+(prevP===1?'Phase 1':'Through '+pname(prevP))+' ('+prev+').'};
     caps[p]=n; prev=n; prevP=p;
   }
-  if(ps.every(p=>caps[p]==null)&&!_cbDone(ps[0])) return {ok:false,msg:'Enter a number for Phase 1, or choose No cap.'}; // [432 · B-2] Phase 1 run: not asked
+  if(ps.every(p=>caps[p]==null)&&!_cbDone(ps[0])) return {ok:false,msg:_cbNp?'Enter a number for Phase 1, or choose No NP cap.':'Enter a number for Phase 1, or choose No cap.'}; // [432 · B-2] Phase 1 run: not asked
   return _cbDoneCheck(caps); // [432 · B-2] with the finished caps
 }
 window._cbLive=function(){
   _cbRead(); const r=_cbBuild();
   const pv=document.getElementById('cb_prev'), er=document.getElementById('cb_err'), ok=document.getElementById('cmOk');
-  if(r.ok){ if(er){ er.textContent=''; er.style.display='none'; } if(pv){ pv.textContent='Preview: '+_capsSummaryLine(r.caps); pv.style.display=''; } if(ok) ok.disabled=false; }
+  if(r.ok){ if(er){ er.textContent=''; er.style.display='none'; } if(pv){ pv.textContent='Preview: '+_capsSummaryLine(r.caps,_cbNp); pv.style.display=''; } if(ok) ok.disabled=false; }
   else { if(er){ er.textContent=r.msg; er.style.display=''; } if(pv) pv.style.display='none'; if(ok) ok.disabled=true; }
   return r;
 };
 async function _cbSave(caps){
-  if(!cfgUnlockedNow()){ toast(CAPS_LOCKED_TEXT,'err'); return; } // asked again at the click: a phase may have begun under the box
+  const np=_cbNp, K=np?'maxNpCumulative':'maxBidsCumulative'; // [586 · §651] the setting this box edits
+  if(!cfgUnlockedNow()){ toast(np?NP_CAPS_LOCKED_TEXT:CAPS_LOCKED_TEXT,'err'); return; } // asked again at the click: a phase may have begun under the box
   const out=[caps[1],caps[2],caps[3],caps[4]];
-  for(let i=0;i<4;i++) if(!_slotRuns(i+1)||_cbDone(i+1)) out[i]=_savedCaps()[i]; // [395 · E2] a slot that does not run: its saved value, left alone · [432 · B-2] a finished slot too
-  if(JSON.stringify(out)===JSON.stringify(_savedCaps())) return; // nothing changed
-  const summary=[1,2,3,4].filter(_slotRuns).map(p=>{ const label=(p===1?'Phase 1':('Through '+phaseShort(p))); return label+': '+(out[p-1]===null?'no limit':(out[p-1]+' week'+(out[p-1]!==1?'s':''))); }).join('; ');
-  try{ await setDoc(adminRef,{maxBidsCumulative:_cbKeepDone(adminSettings&&adminSettings.maxBidsCumulative,_slotKeep(adminSettings&&adminSettings.maxBidsCumulative,{1:out[0],2:out[1],3:out[2],4:out[3]}))},{merge:true}); } // [395 · E2] a slot that does not run: left alone
-  catch(e){ toast(_cfgDeniedMsg(e,'the bid caps')||('Bid caps NOT saved — nothing changed ('+(e?.message||e)+'). Try again.'),'err'); return; } // [build 268 · FRZ8]
-  _cfgLog('Cumulative bid caps',summary); // [404 · §334 A1 · K-Q3]
-  const el=document.getElementById('capsMsg'); if(el){ el.style.color='var(--green)'; el.textContent='✓ Saved'; setTimeout(()=>{ if(el&&el.textContent==='✓ Saved') el.textContent=''; },3000); }
-  toast('Bid caps saved','ok');
+  for(let i=0;i<4;i++) if(!_slotRuns(i+1)||_cbDone(i+1)) out[i]=_savedCaps(K)[i]; // [395 · E2] a slot that does not run: its saved value, left alone · [432 · B-2] a finished slot too
+  if(JSON.stringify(out)===JSON.stringify(_savedCaps(K))) return; // nothing changed
+  const summary=[1,2,3,4].filter(_slotRuns).map(p=>{ const label=(p===1?'Phase 1':('Through '+phaseShort(p))); return label+': '+(out[p-1]===null?'no limit':(out[p-1]+(np?' NP week':' week')+(out[p-1]!==1?'s':''))); }).join('; ');
+  try{ await setDoc(adminRef,{[K]:_cbKeepDone(adminSettings&&adminSettings[K],_slotKeep(adminSettings&&adminSettings[K],{1:out[0],2:out[1],3:out[2],4:out[3]}))},{merge:true}); } // [395 · E2] a slot that does not run: left alone
+  catch(e){ toast(_cfgDeniedMsg(e,np?'the NP caps':'the bid caps')||((np?'NP caps':'Bid caps')+' NOT saved — nothing changed ('+(e?.message||e)+'). Try again.'),'err'); return; } // [build 268 · FRZ8]
+  _cfgLog(np?'Cumulative NP caps':'Cumulative bid caps',summary); // [404 · §334 A1 · K-Q3]
+  const el=document.getElementById(np?'npCapsMsg':'capsMsg'); if(el){ el.style.color='var(--green)'; el.textContent='✓ Saved'; setTimeout(()=>{ if(el&&el.textContent==='✓ Saved') el.textContent=''; },3000); }
+  toast(np?'NP caps saved':'Bid caps saved','ok');
 }
 
 // [build 274 · V3] Timer Reset Mode — current value, radio sync, and the confirmed +
@@ -7222,7 +7238,7 @@ window._runSimulationNow=async function(){
       if(_simCap!==null&&(_simT(user)+_myT>_simCap*10||(_pT&&_simT(_sE.p)+_pT>_simCap*10))) continue; // [R2-F2] would put u, or the split's partner, over the cap
       const _floor=(worstBidsData[user]||{})[wk]; // [M-5] existing priority-lock floor, if any
       const allowed=simGetAllowedBids(wk).filter(b=>{
-        if(b==='NP'){ if(usedPrios.has('NP')) return false; }
+        if(b==='NP'){ if(usedPrios.has('NP')) return false; if(typeof _cumNpCap==='function'){ const _nc=_cumNpCap(cur); if(_nc!==null&&_adminPriorNpWonT(user)+_adminLiveNpT(user)+_myT>_nc*10) return false; } } // [586 · §651] never over the NP cap
         else { const nums=b.split(',').map(Number); if(nums.some(n=>usedPrios.has(n))) return false; }
         // [M-5] Respect the floor when CHOOSING: never let the sim pick a bid WEAKER than a
         // week's locked floor (mirrors the user site's equal-or-better rule). Higher pScore =
@@ -7475,7 +7491,7 @@ function cfgUnlockedNow(){ return !phase1Started()||_phaseGapNow(); }
 // Bid Caps, FTE Overage - grey out ONLY while a phase is running (cfgUnlockedNow), with one line (the approved words) at the top of the card's
 // body; at any other time they look like every other card. Each card is found by an element it holds, so it is found on whatever page it sits.
 const RUN_LOCK_TEXT='Locked while a phase is running. Change it once the results are sent.';
-const RUN_LOCK_CARDS=['acEditBtn','topBidEditBtn','comboToggles','bfHd','cap1','reviewThresholdSlider','swTog']; // [411 · split weeks, §371 9:01 AM] Split weeks, the seventh
+const RUN_LOCK_CARDS=['acEditBtn','topBidEditBtn','comboToggles','bfHd','cap1','npcap1','reviewThresholdSlider','swTog']; // [411 · split weeks, §371 9:01 AM] Split weeks, the seventh
 function renderRunLocks(){
   const locked=!cfgUnlockedNow();
   for(const id of RUN_LOCK_CARDS){
@@ -7496,9 +7512,9 @@ function renderRunLocks(){
 // k = the stored key (and the name old Change Log rows read through _setupRow), n = name, d = sentence, v = what _srValue shows (k when absent),
 // a = an element of the setting's card (where "Change it" goes: _suOpenCard finds the card by this id on whatever page it sits), p = its page today.
 // Allowed lowerings is skipped while Strict is on (_srRows). Rehearsal Mode's "Change it" goes to the Simulator page.
-const SETUP_ROWS=[{k:'auctionConfig',n:'Calendar and Phases',d:'The year’s weeks, which weeks are high demand, the summer range the floors use, how many Fall phases run, whether Phase 1 opens every week, and whether a Rolling Vacation Auction follows them.',v:'calendarPhases',a:'acEditBtn',p:'setup'},{k:'topBid',n:'Bid numbers',d:'How many bid numbers each person holds.',a:'topBidEditBtn',p:'setup'},{k:'comboBids',n:'Combination bids',d:'Which combination bids people may use.',a:'comboToggles',p:'setup'},{k:'npAllowedPhases',n:'NP bids',d:'Whether people may place NP bids in each phase.',v:'NP bids this phase',a:'npPhaseToggles',p:'setup'},{k:'splitWeeksOn',n:'Split weeks',d:'Whether two people may share a week, one bidding for both at their blended FTE.',a:'swTog',p:'setup'},{k:'bidFloors',n:'Bid floors',d:'The weakest bid allowed on each kind of week.',a:'bfHd',p:'setup'},{k:'maxBidsCumulative',n:'Cumulative bid caps',d:'How many weeks a person may have won by the end of each phase.',v:'Cumulative bid caps',a:'cap1',p:'setup'},{k:'reviewThreshold',n:'FTE overage',d:'How far over a week’s capacity a bid can go and be Under Review instead of losing.',v:'FTE overage',a:'reviewThresholdSlider',p:'setup'},{k:'bidRuleSet',n:'Strict / Loose',d:'Strict: a winning bid on a competition week can only be moved, not removed. Loose: any bid can be removed.',a:'ruleSetTog',p:'setup'},{k:'strictThreshold',n:'Strict applies to',d:'Under Strict, a winning bid weaker than this can still be removed.',a:'strictLvlSel',p:'setup'},{k:'bidLowerings',n:'Allowed lowerings',d:'How many times a person may make a bid weaker in each phase. Unlimited = no limit.',a:'blConfigRow',p:'setup'},{k:'timerRules',n:'Timer rules',d:'How long the timer runs, how far each bid resets it, and the opening window when one is set.',v:'Timer rules',a:'timerRulesWrap',p:'setup'},{k:'timerResetMode',n:'Timer reset mode',d:'Which bid changes restart the timer.',a:'timerModeRows',p:'setup'},{k:'emailNotifsEnabled',n:'Projection-change e-mails',d:'Alert e-mails: projection changes, withdrawn bids that would win again, weeks that open up.',v:'Projection-change e-mails',a:'emailNotifsToggle',p:'setup'},{k:'welcomeEmailsEnabled',n:'Welcome e-mails',d:'Sent once to each person when Phase 1 begins, or at first sign-in if added later.',a:'welcomeEmailsToggle',p:'setup'},{k:'blindedBidding',n:'Blinded bidding',d:'When on, people see bids without the bidders’ initials.',a:'blindTog',p:'setup'},{k:'lockedInPlace',n:'Locked weeks on the staff board',d:'Where weeks that are not open appear on the staff board: in their month, or gathered at the bottom.',v:'Locked weeks on the staff board',a:'lipPhaseToggles',p:'setup'},{k:'simulatorEnabled',n:'Rehearsal Mode',d:'Unlocks the simulator and the skip buttons. Must be off for a real auction.',a:'simulatorToggle',p:'simulator'}]; // one line: the test harness reads top-level constants line by line · [404 · §334 A1 · A] the full list, in the Settings page's order
+const SETUP_ROWS=[{k:'auctionConfig',n:'Calendar and Phases',d:'The year’s weeks, which weeks are high demand, the summer range the floors use, how many Fall phases run, whether Phase 1 opens every week, and whether a Rolling Vacation Auction follows them.',v:'calendarPhases',a:'acEditBtn',p:'setup'},{k:'topBid',n:'Bid numbers',d:'How many bid numbers each person holds.',a:'topBidEditBtn',p:'setup'},{k:'comboBids',n:'Combination bids',d:'Which combination bids people may use.',a:'comboToggles',p:'setup'},{k:'npAllowedPhases',n:'NP bids',d:'Whether people may place NP bids in each phase.',v:'NP bids this phase',a:'npPhaseToggles',p:'setup'},{k:'maxNpCumulative',n:'Cumulative NP caps',d:'How many NP weeks a person may have won by the end of each phase.',v:'Cumulative NP caps',a:'npcap1',p:'setup'},{k:'splitWeeksOn',n:'Split weeks',d:'Whether two people may share a week, one bidding for both at their blended FTE.',a:'swTog',p:'setup'},{k:'bidFloors',n:'Bid floors',d:'The weakest bid allowed on each kind of week.',a:'bfHd',p:'setup'},{k:'maxBidsCumulative',n:'Cumulative bid caps',d:'How many weeks a person may have won by the end of each phase.',v:'Cumulative bid caps',a:'cap1',p:'setup'},{k:'reviewThreshold',n:'FTE overage',d:'How far over a week’s capacity a bid can go and be Under Review instead of losing.',v:'FTE overage',a:'reviewThresholdSlider',p:'setup'},{k:'bidRuleSet',n:'Strict / Loose',d:'Strict: a winning bid on a competition week can only be moved, not removed. Loose: any bid can be removed.',a:'ruleSetTog',p:'setup'},{k:'strictThreshold',n:'Strict applies to',d:'Under Strict, a winning bid weaker than this can still be removed.',a:'strictLvlSel',p:'setup'},{k:'bidLowerings',n:'Allowed lowerings',d:'How many times a person may make a bid weaker in each phase. Unlimited = no limit.',a:'blConfigRow',p:'setup'},{k:'timerRules',n:'Timer rules',d:'How long the timer runs, how far each bid resets it, and the opening window when one is set.',v:'Timer rules',a:'timerRulesWrap',p:'setup'},{k:'timerResetMode',n:'Timer reset mode',d:'Which bid changes restart the timer.',a:'timerModeRows',p:'setup'},{k:'emailNotifsEnabled',n:'Projection-change e-mails',d:'Alert e-mails: projection changes, withdrawn bids that would win again, weeks that open up.',v:'Projection-change e-mails',a:'emailNotifsToggle',p:'setup'},{k:'welcomeEmailsEnabled',n:'Welcome e-mails',d:'Sent once to each person when Phase 1 begins, or at first sign-in if added later.',a:'welcomeEmailsToggle',p:'setup'},{k:'blindedBidding',n:'Blinded bidding',d:'When on, people see bids without the bidders’ initials.',a:'blindTog',p:'setup'},{k:'lockedInPlace',n:'Locked weeks on the staff board',d:'Where weeks that are not open appear on the staff board: in their month, or gathered at the bottom.',v:'Locked weeks on the staff board',a:'lipPhaseToggles',p:'setup'},{k:'simulatorEnabled',n:'Rehearsal Mode',d:'Unlocks the simulator and the skip buttons. Must be off for a real auction.',a:'simulatorToggle',p:'simulator'}]; // one line: the test harness reads top-level constants line by line · [404 · §334 A1 · A] the full list, in the Settings page's order
 // The 6 between-phases rows (the approved test page), in order; c = where "Change it" goes. [385 · §292] "Bid lowerings allowed" left (Archived settings).
-const SETUP_PHASE_ROWS=[{n:'FTE overage',d:'How far over a week’s capacity a bid can go and be Under Review instead of losing.',c:['setup','reviewThresholdSlider']},{n:'NP bids this phase',d:'Whether people may place NP bids in the phase about to begin.',c:['setup','npPhaseToggles']},{n:'Cumulative bid caps',d:'How many weeks a person may have won by the end of each phase.',c:['setup','cap1']},{n:'Timer rules',d:'How long the timer runs, how far each bid resets it, and the opening window when one is set.',c:['setup','timerRulesWrap']},{n:'Projection-change e-mails',d:'Alert e-mails: projection changes, withdrawn bids that would win again, weeks that open up.',c:['setup','emailNotifsToggle']},{n:'Locked weeks on the staff board',d:'Where weeks that are not open appear on the staff board: in their month, or gathered at the bottom.',c:['setup','lipPhaseToggles']}]; // one line: the test harness reads top-level constants line by line · [385 · §292] the 'Bid lowerings allowed' row left (Archived settings)
+const SETUP_PHASE_ROWS=[{n:'FTE overage',d:'How far over a week’s capacity a bid can go and be Under Review instead of losing.',c:['setup','reviewThresholdSlider']},{n:'NP bids this phase',d:'Whether people may place NP bids in the phase about to begin.',c:['setup','npPhaseToggles']},{n:'Cumulative NP caps',d:'How many NP weeks a person may have won by the end of each phase.',c:['setup','npcap1']},{n:'Cumulative bid caps',d:'How many weeks a person may have won by the end of each phase.',c:['setup','cap1']},{n:'Timer rules',d:'How long the timer runs, how far each bid resets it, and the opening window when one is set.',c:['setup','timerRulesWrap']},{n:'Projection-change e-mails',d:'Alert e-mails: projection changes, withdrawn bids that would win again, weeks that open up.',c:['setup','emailNotifsToggle']},{n:'Locked weeks on the staff board',d:'Where weeks that are not open appear on the staff board: in their month, or gathered at the bottom.',c:['setup','lipPhaseToggles']}]; // one line: the test harness reads top-level constants line by line · [385 · §292] the 'Bid lowerings allowed' row left (Archived settings)
 let _setupKeptRehearsal=false, _suReview=null, _suBackEl=null, _suBackKind=null, _rmBack=null, _suChain=0;
 function _setupRow(key){ for(const r of SETUP_ROWS){ if(r.k===key) return r; } return null; } // [404 · §334 A1 · A] the name an old Change Log row ('admin-setup-unlock') reads
 function _setupWho(){ try{ return ((typeof _adminInitials==='function')&&_adminInitials())||''; }catch(_){ return ''; } } // roster initials only, else '' - never any part of an address (lane 1 M1)
@@ -7700,6 +7716,7 @@ function _srValue(name){
     case 'FTE overage': return esc((Math.round(getReviewThreshold()*10)/10)+' FTE');
     case 'NP bids this phase': return L([1,2,3,4].filter(_slotRuns).map(p=>P4[p-1]+': '+(npAllowedForPhase(p)?'allowed':'not allowed')));
     case 'Cumulative bid caps': return esc(_capsSummaryLine()); // [429 · O7] the caps card's line
+    case 'Cumulative NP caps': return esc(_capsSummaryLine(null,true)); // [586 · §651] the NP caps card's line
     // [385 · §292] 'Bid lowerings allowed' is no longer a review row (Archived settings)
     case 'Timer rules': return L(_trSummaryLines()); // [417 · §392] the same lines as the Timer Rules card
     case 'Projection-change e-mails': return yn(adminSettings.emailNotifsEnabled!==false);
@@ -7897,7 +7914,7 @@ function _npPlacedNow(p){ try{
 function _anyCumCap(){ return [1,2,3,4].filter(p=>p<=(typeof fallPhases==='function'?fallPhases():3)||(p===4&&(typeof rvaOn!=='function'||rvaOn()))).some(p=>_cumCap(p)!==null); } // [231 · E2] only the slots that run
 function npPhasesDescription(){
   const _sl=[1,2,3,4].filter(p=>p<=(typeof fallPhases==='function'?fallPhases():3)||(p===4&&(typeof rvaOn!=='function'||rvaOn()))), on=_sl.filter(p=>npAllowedForPhase(p)); // [231 · E2] only the slots that run
-  const tail=', with no limit on how many can be used'+(on.some(p=>_cumCap(p)!==null)?' (the bid cap still applies)':'')+'.'; // [R2-O4 · §501] only a cap in a slot where NP can be used // [220 · 384 · fix round, review lane 3 L1] no cap in any phase: no cap clause (its line is hidden, plan §11e) · [229 / 393 · §297] item 195 (owner, 7:58 PM)
+  const tail=((typeof _cumNpCap==='function'&&on.some(p=>_cumNpCap(p)!==null))?'':', with no limit on how many can be used'+(on.some(p=>_cumCap(p)!==null)?' (the bid cap still applies)':''))+'.'; /* [586 · §651] W2, twin of the staff page's */ // [R2-O4 · §501] only a cap in a slot where NP can be used // [220 · 384 · fix round, review lane 3 L1] no cap in any phase: no cap clause (its line is hidden, plan §11e) · [229 / 393 · §297] item 195 (owner, 7:58 PM)
   if(on.length===_sl.length) return 'NP bids can be used in any phase'+tail;
   if(!on.length) return 'NP bids are not allowed in any phase';
   const _nm=on.map(p=>p===4?(typeof fallPhases==='function'?fallPhases():3)+1:p); // [230 · E1] slot 4 is the RVA: named by its phase number
@@ -9521,6 +9538,26 @@ function _cumCap(phase){
 }
 // [429 · O7] The cap line of the welcome e-mail and of Rules 1.8: one line, the cap sentence (twin of the staff page) and the count line; no cap: none.
 function cumulativeCapEmailText(){ const s=capSentence(_savedCapsObj()); return s?s+' '+COUNT_LINE:''; }
+// [586 · §651] THE NP CAP (adminSettings.maxNpCumulative, the bid caps' shape): _cumCap's twin. Its count, in tenths (staff twin: npCapStatus):
+// NP weeks u WON in earlier phases (the bid stored with the phase's results was NP) + u's NP bids placed this phase (denied ones too); a split
+// week counts u's own share as its bidder; a partner's half never counts toward the partner's NP cap (§651 item 7).
+function _cumNpCap(phase){
+  const m=adminSettings?.maxNpCumulative;
+  if(!m||typeof m!=='object') return null;
+  const s=settingSlot(phase), raw=m[s]!==undefined?m[s]:m[String(s)];
+  if(raw===undefined||raw===null||raw===''||raw==='none') return null;
+  const n=parseInt(raw,10);
+  return (isNaN(n)||n<1)?null:n;
+}
+function _adminPriorNpWonT(u){ let t=0; const cur=Number(phasesData.currentPhase||1), cp=phasesData.completedPhases||{};
+  for(const ph of Object.keys(cp)){ if(Number(ph)>=cur) continue; const ap=cp[ph]?.approvals||{}, sc=(cp[ph]?.schedule||{})[u]||{};
+    for(const wk of Object.keys(ap)){ if(!(Array.isArray(ap[wk])&&ap[wk].includes(u)&&sc[wk]==='NP')) continue; const e=(typeof splitFor==='function')?splitFor(u,wk):null; t+=e?_splitShareT(e,u):10; } }
+  return t; }
+function _adminLiveNpT(u,exceptWk){ let t=0;
+  for(const w of _adminCountedWeeks(u,exceptWk)){ if(scheduleData[u][w]!=='NP') continue; const e=(typeof splitFor==='function')?splitFor(u,w):null; t+=e?_splitShareT(e,u):10; }
+  return t; }
+// The Rules page (1.13) and the welcome e-mail's NP cap line: the staff page's npCapDescription, word for word; '' with no NP cap or NP off everywhere.
+function npCapEmailText(){ if(typeof _npAnyPhase==='function'&&!_npAnyPhase()) return ''; const s=capSentence(_savedCapsObj('maxNpCumulative'),true); return s?s+' '+NP_COUNT_LINE:''; }
 // [384 · §288 · plan §11f item 2 / §11g] The competition-week rule line of the welcome e-mail: the words both rule sets share, word for word the
 // staff page's RULE_NOWEAKEN (twin); the welcome e-mail adds the rule-set line straight below it (_ruleCompSetText), as the staff page does.
 const RULE_NOWEAKEN='On a competition week, a new bid must match or beat the weakest winning or under-review bid, and you can only weaken your bid (re-bids included) if it would still win and is no lower than the lowest other winning bid. If everyone leaves, a new bid must match or beat the last bid that was there.'; // [228 / 392 · §297] item 199
@@ -9572,6 +9609,7 @@ ${bullets([
   ...((typeof comboSet!=='function'||comboSet().length)?[`A combined bid like 1/2/3 uses bids 1, 2, and 3 at once`]:[]), // [445 · §564] only while some combination is allowed (as on the page)
   ...((typeof comboRulesBullets==='function')?comboRulesBullets():[]), // [381 · §285] W9: one line, only when the allowed set is not today's; word for word as on the staff page
   ...((typeof _npAnyPhase!=='function'||_npAnyPhase())?[npPhasesDescription()]:[]), // [225 · §295] no NP line when NP is off in every phase (typeof = sandbox convention)
+  ...((typeof npCapEmailText==='function')?[npCapEmailText()].filter(Boolean):[]), // [586 · §651] W1: the NP cap line, word for word as on the staff page; none without an NP cap
   ...prioLockBullets(), // [build 268 · BL/COPY] Option A wording, allowance-derived
   `To swap bids between two of your weeks, use ✎ Edit, then ⇄ Swap bids.`, // [361 · §257] word for word as on the staff page
   `A week becomes a “Competition week” once the people bidding on it at the same time have a greater combined FTE than it has available. It remains one for the rest of the phase.`, // [434 · §523 · A2] · [393 · §297] item 198 · [358 · §251] the welcome e-mail carries every rule (owner, 7 Oct 2026) - the two competition lines, word for word as on the page
@@ -12846,6 +12884,14 @@ function adminBidIssues(u,wk,val,isNew){ // [393 · §297 Build D] A: the new li
         const _uT=Math.round(_adminPriorApprovedCount(u)*10)+((typeof _adminLiveCapT==='function')?_adminLiveCapT(u,wk):_adminCountedWeeks(u,wk).length*10);
         const used=(_uT%10)?(_uT/10).toFixed(1):_uT/10;
         if(_uT+10>cap*10) out.push('<strong>'+esc(u)+' is at the cumulative cap of '+cap+'</strong> ('+used+': earlier wins + current bids).');
+      }
+    }
+    // [586 · §651] 5b. The NP cap - when this edit makes the bid NP (a new NP bid, or a number changed to NP): earlier NP wins + this phase's NP bids.
+    if(isNP&&typeof _cumNpCap==='function'&&!(scheduleData[u]?.[wk]==='NP'&&isCurrentPhaseBidAdmin(u,wk))){
+      const _nc=_cumNpCap(cur);
+      if(_nc!==null){
+        const _ne=(typeof splitFor==='function')?splitFor(u,wk):null, _nT=_adminPriorNpWonT(u)+_adminLiveNpT(u,wk), _nu=(_nT%10)?(_nT/10).toFixed(1):_nT/10;
+        if(_nT+(_ne?_splitShareT(_ne,u):10)>_nc*10) out.push('<strong>'+esc(u)+' is at the NP cap of '+_nc+'</strong> ('+_nu+': earlier NP wins + current NP bids).');
       }
     }
     // [410 · split weeks · review] 6.30: the partner of a split in force on this week places no bid there — the bidder bids for both.
@@ -17750,10 +17796,11 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"1.9","kind":"live","html":"","label":"Bid floors","whenEmpty":"No bid floors on any week."},
 {"n":"1.10","kind":"live","html":"","label":"FTE overage"},
 {"n":"1.11","kind":"live","html":"","label":"Competition weeks"},
-{"n":"1.12","kind":"live","html":"","label":"Timer Reset Mode","names":{"1":"1 · Every bid","2":"2 · Only when it affects others"}}
+{"n":"1.12","kind":"live","html":"","label":"Timer Reset Mode","names":{"1":"1 · Every bid","2":"2 · Only when it affects others"}},
+{"n":"1.13","kind":"live","html":"","label":"Cumulative NP caps","whenEmpty":"No NP cap in any phase."}
 ]},
 {n:"2",title:"Settings explained",items:[
-{"n":"2.1","kind":"new","html":"<b>When settings can change.<\/b> Seven settings are locked while a phase is running: Calendar and Phases, Bid numbers, Combination bids, Bid Floors by Week Category, Cumulative Bid Caps, FTE Overage Amount and Split weeks. They can change before Phase 1, and between phases once that phase's results are sent. Each RVA round counts as a phase. Every other setting can change at any time. The year and the phases plan are fixed once Phase 1 begins."},
+{"n":"2.1","kind":"new","html":"<b>When settings can change.<\/b> Eight settings are locked while a phase is running: Calendar and Phases, Bid numbers, Combination bids, Bid Floors by Week Category, Cumulative Bid Caps, Cumulative NP Caps, FTE Overage Amount and Split weeks. They can change before Phase 1, and between phases once that phase's results are sent. Each RVA round counts as a phase. Every other setting can change at any time. The year and the phases plan are fixed once Phase 1 begins."},
 {"n":"2.2","kind":"new","html":"<b>Every change asks first.<\/b> Each settings change shows what changes (for example On → Off) and is saved only when confirmed; Cancel leaves the setting as it was. Each one is logged in the Change Log with the admin's initials. While bidding is open, a change to Competition weeks, Strict applies to, Allowed lowerings per phase or NP Bids by Phase changes the rules for everyone immediately."},
 {"n":"2.3","kind":"new","html":"<b>Bidding Timer<\/b> — turns the timer on or off for everyone. Off: bidding stays open until the admin closes it."},
 {"n":"2.4","kind":"new","html":"<b>Global Lock<\/b> — freezes all bidding: no one can add, change or remove a bid. Individually locked weeks stay locked when it is turned off. While it is on, the Dashboard's Next step says bidding is locked."},
@@ -17788,16 +17835,17 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.35","kind":"new","html":"<b>Capacity (per week)<\/b> — the week's room, filled strongest bid first (section 6). Each row's Save sets one week. Set All, with Standard, Summer or High-Demand weeks picked, sets every week of that kind at once; a summer week ticked high-demand counts as a summer week. Available = capacity minus approved winners, as on the Capacity page. A week with no saved value has 0 and cannot be won."},
 {"n":"2.36","kind":"new","html":"<b>Smart Lock Control<\/b> (per week, or Apply to All Weeks) — the least available FTE a week needs to stay open for the next phase when Smart Lock runs; −1.0 to 1.0. The Global box remembers the last value applied, also after Reset Auction; Use lowest FTE fills it with the lowest FTE staff. A week with no saved value uses the remembered value, or the lowest FTE staff when none has been applied. Remaining = capacity minus earlier winners and approved bids. No effect on the projection."},
 {"n":"2.37","kind":"new","html":"<b>Rehearsal Mode<\/b> — unlocks Run Simulation, Auto-Approve/Deny and the testing skip buttons for backups and results. Not a sandbox: real bids, real e-mails. Default off. After Phase 1 begins it asks first."},
-{"n":"2.38","kind":"new","html":"<b>Run Simulation<\/b> — tops each person up to \"Bids per user\" (1–10, default 3) with random bids; their own bids count and are never changed. Skips locked weeks; cannot run under Global Lock. Never puts anyone over their bid cap, a split partner's half included. Its log is cleared when a new phase or round begins."},
+{"n":"2.38","kind":"new","html":"<b>Run Simulation<\/b> — tops each person up to \"Bids per user\" (1–10, default 3) with random bids; their own bids count and are never changed. Skips locked weeks; cannot run under Global Lock. Never puts anyone over their bid cap, a split partner's half included, or over their NP cap. Its log is cleared when a new phase or round begins."},
 {"n":"2.39","kind":"new","html":"<b>Auto-Approve/Deny Results<\/b> — writes real decisions: approves Winning and single Under Review bids, settles each tie at random (approving while the week stays within its capacity plus the overage), denies the rest."},
 {"n":"2.40","kind":"new","html":"<b>Users<\/b> — each person has initials, a full name, an FTE, a Google login e-mail and, if they want one, a KP e-mail. Initials cannot change. Adding a person needs every field but the KP e-mail. Add several users takes one person per line, fields in any order; a preview shows who will be added and why any line is not, and the people are added together or not at all. Each row has one Save: it refuses a blank full name or login e-mail, and changes FTE only before Phase 1 begins. Two people can never share a login e-mail. The login e-mail must be a Gmail address. A KP e-mail saved blank is off: that person is not asked for one. When a KP e-mail is turned off or replaced, the address that was on file gets one note saying so."},
 {"n":"2.41","kind":"new","html":"<b>Round down capacity<\/b> (Week Capacity, between phases) — for each week with more than 1.0 and less than 2.0 FTE left, lowers the capacity by the part that no group of people on the roster can win outright; a backup first, each change in the Change Log. No outright win changes."},
 {"n":"2.42","kind":"new","html":"<b>Split weeks<\/b> (On / Off) — two people can share a week; one bids for both. Can be changed before Phase 1 and between phases. Off: no new splits; splits already made stay. On the admin's lists a split shows on the bidder's row as both sets of initials, the bidder first (AF/BC). Each person's days show with their dates (Sun–Wed (Feb 14–17)). In the Change Log a bid made for a split shows the same way, as it stood when the bid was made."},
-{"n":"2.43","kind":"new","html":"<b>Users without bids<\/b> (Dashboard) and Send Reminders leave out anyone at their bid cap, and anyone with no bid number they can use on any open week: they cannot place another bid this phase. The line and Send Reminders show only while a phase or round is open."},
+{"n":"2.43","kind":"new","html":"<b>Users without bids<\/b> (Dashboard) and Send Reminders leave out anyone at their bid cap, and anyone with no bid they can use on any open week (a bid number, or NP within their NP cap): they cannot place another bid this phase. The line and Send Reminders show only while a phase or round is open."},
 {"n":"2.44","kind":"new","html":"<b>Full-file warning<\/b> — the auction keeps each kind of record (all bids, the change log, alert settings and others) in one shared file with a size limit. When a file passes three quarters of its limit, a band across the top of every admin page says which file and how full it is; tapping it shows the file's largest entry and what to do. A full file refuses every further save to it, for everyone. Settings → File Sizes lists how full each file is."},
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
-{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."}
+{"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."},
+{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and after a phase with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change. The NP cap line names only the phases where NP bids can be used."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
@@ -17976,7 +18024,7 @@ function _rulesWelcomePart(title){
 const RULES_LIVE={
   '1.3':()=>phasesRuleLine(), '1.4':()=>rvaRuleLine()||'This auction has no Rolling Vacation Auction.', '1.5':()=>bidNumbersLine(), '1.6':()=>comboNowText(),
   '1.7':()=>npPhasesDescription(), '1.8':()=>cumulativeCapEmailText(), '1.9':()=>bfRulesBullets(), '1.10':()=>getReviewThreshold(),
-  '1.11':()=>_rulesSetName(), '1.12':()=>_timerModeCurrent(), '3.2':()=>timerRulesEmailText(), '3.3':()=>_timerModeCurrent(),
+  '1.11':()=>_rulesSetName(), '1.12':()=>_timerModeCurrent(), '1.13':()=>{ const s=capSentence(_savedCapsObj('maxNpCumulative'),true); return s?s+' '+NP_COUNT_LINE:''; }, '3.2':()=>timerRulesEmailText(), '3.3':()=>_timerModeCurrent(),
   '4.16':()=>_ruleNoWeakenText(), '5.1':()=>_rulesSetName(), '5.10':()=>_ruleCompSetLine(true,null),
   '7.2':()=>_rulesWelcomePart('RULES AND REMINDERS OF THE AUCTION'), '7.3':()=>timerRulesEmailText(), '7.4':()=>_rulesWelcomePart('UNDERSTANDING OUTCOMES'), '7.12':()=>_rulesWelcomePart('ALERTS')
 };
