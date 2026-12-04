@@ -17,7 +17,7 @@
    push-driven gate (adminSettings.requiredBuilds — armed by the admin page). */
 (function () {
   var PAGE = "index";  // this page's key in versions.json
-  var BUILD = 301;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 302;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; window.PAGE = PAGE; // [build 139 · GATE]
   var lastCheck = 0;
   function check() {
@@ -937,7 +937,7 @@ body{padding:max(40px,var(--sa-tt)) max(20px,var(--sa-r)) max(40px,var(--sa-b)) 
       <div id="srListRows"></div>
       <select id="srOther" class="priority-input" aria-label="Open a week"></select>
     </div>
-    <p class="sr-frozen" id="srFrozen" hidden>Bidding is closed. Split weeks opens again when bidding opens.</p><!-- [254 · §408] -->
+    <p class="sr-frozen" id="srFrozen" hidden>Split weeks opens when bidding opens.</p><!-- [254 · §408] · [589 · §663] -->
     <div id="saForm" tabindex="-1" hidden><!-- [253 · §405] THE FORM, filling the box (the box's week): With · Your days · Bidder; painted by _saFormPaint. Its Cancel and Send are in the footer -->
       <label class="modal-label" id="saPartnerL" for="saPartner">With</label>
       <select id="saPartner" class="priority-input"></select>
@@ -2439,11 +2439,12 @@ function _srSt(){ return _srStage(phasesData,timerData,lastPhase()); }
 // out) - the same "open" the rules read - [255 · §411] and Phase 1 has begun (biddingOpen, the bid box's own test). Every staff split action
 // asks this but the tick I'm interested and its undo, which ask _srTickOpen [255 · §412].
 function _srBiddingOpen(st){ st=st||_srSt(); return st.stage===1&&!(typeof biddingOpen==='function'&&!biddingOpen())&&!(typeof isAuctionClosed==='function'&&isAuctionClosed()); }
-// [255 · §412] THE TICK'S OWN TIME: the tick I'm interested (and its undo) works while bidding is open, before Phase 1 begins (stage 1, not
-// closed) and from results sent until the next phase begins (stage 3 - the tick is for the next phase, st.ph). Frozen: stage 2 and stage 0.
-function _srTickOpen(st){ st=st||_srSt(); return st.stage===3||(st.stage===1&&!(typeof isAuctionClosed==='function'&&isAuctionClosed())); }
-// [255 · §412] #srFrozen's line while the box is read-only: in the tick's own time SR_NOTYET_TXT, else SR_CLOSED_TXT (the markup's default).
-const SR_CLOSED_TXT='Bidding is closed. Split weeks opens again when bidding opens.', SR_NOTYET_TXT='Proposals open when bidding opens.';
+// [589 · §663] THE TICK'S TIME: the tick I'm interested (and its undo) works only while bidding is open - the same test as every split action.
+function _srTickOpen(st){ return _srBiddingOpen(st); }
+// [589 · §663] A week's Split weeks box opens, and its square shows, only while bidding is open and the week is not locked (nor the whole board).
+function _srWeekOpenable(wk){ try{ return _srBiddingOpen()&&!locksData.globalLock&&!(locksData.weeks&&locksData.weeks[wk]); }catch(_){ return false; } }
+// [589 · §663] #srFrozen's line whenever bidding is closed (the markup's default).
+const SR_CLOSED_TXT='Split weeks opens when bidding opens.';
 function _srWeekKeys(){ return mondays.map(dateKey); }
 function _srHasSplit(u,wk){ return !!(_spFor(u,wk)||_spPartner(u,wk).length)||_spAgreedOn(u,wk); } // [249 · S2b · §376–§378] R6: or a staff split recorded, or one agreed, for the stage's phase
 function _srOpen(){ return _srOpenList(splitRequestsData,_srSt(),_splitWeeksOn(),_srWeekKeys(),(u,wk)=>_srHasSplit(u,wk)&&!_spWonHalf(u,wk)).filter(r=>!_srGone(r)); } // the open requests now · [251 · §369] a half of a won split, nothing agreed, may ask for the other half · [252 · Q13] _srGone
@@ -6885,7 +6886,7 @@ function _lockedCard(user,wk,ap){
   wn.style.cssText="font-size:.62rem;font-weight:700;color:"+((wonIn||proj)?"#1f2329":"#5e5c57")+";text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px";
   wn.textContent="Week "+meta.weekNum; div.appendChild(wn);
   if(typeof _alBellHtml==='function'){ const _bell=_alBellHtml(user,wk); if(_bell) wn.insertAdjacentHTML('beforeend',_bell); } // [220 · §288 · plan §11m] the same marker on a locked week's card: an alert set before the lock stays set
-  if(typeof _srIconHtml==='function'&&!(typeof _srSt==='function'&&_srSt().stage===1&&biddingOpen())){ /* [252 · T6 · Q1] a locked week shows no icon while bidding is open · [255 · §412] before Phase 1 it shows (6.32) · [255 fix · L1] stage 1 once Phase 1 has begun, the countdown run out too: none (as 254) */ const _sri=_srIconHtml(wk,!!wonIn); if(_sri) wn.insertAdjacentHTML('beforeend',_sri); } // [249 · S2b · §376–§378] not on a week won · [247 · S2a · §373] icon E on a locked card too: the icon is its only tap target · [248 · §375] drawn in the card's corner (CSS)
+  // [589 · §663] a locked week's card never shows the split square (it opens nothing)
   const dl=document.createElement("div"); dl.className="week-day-label";
   dl.textContent=meta.range; div.appendChild(dl);
   if(meta.special){
@@ -8737,10 +8738,9 @@ function _saCountSync(show){
 }
 // The weeks I can post on: every week of the auction but those where I have a split in place.
 function _srMyWeeks(me){ const sg=_srSt().stage; return _srWeekKeys().filter(wk=>weekMeta[wk]&&!(_srHasSplit(me,wk)&&!_spWonHalf(me,wk))&&_srWeekOk(me,wk,sg)); } // [251 · §369] and a week I hold a half of a won split on (its other half) · [252 · T6] and _srWeekOk
-// [252 · T6] A week my lists offer: not a locked week while bidding is open (Q1: from Send Results to the next phase every week is locked), and
-// not one I won outright (a half of a won split stays offered, for its other half). sg = the stage (asked when not given). [255 · §412] The lock
-// test only while bidding is open (_srBiddingOpen): before Phase 1 a locked week can be ticked.
-function _srWeekOk(me,wk,sg){ try{ if((sg===undefined?_srSt().stage:sg)===1&&_srBiddingOpen()&&(locksData.globalLock||(locksData.weeks&&locksData.weeks[wk]))) return false; return !(_boardWonIn(me,wk)&&!_spWonHalf(me,wk)); }catch(_){ return true; } }
+// [252 · T6] A week my lists offer: never a locked week [589 · §663], and not one I won outright (a half of a won split stays offered, for its
+// other half). sg is not read (kept for the callers).
+function _srWeekOk(me,wk,sg){ try{ if(locksData.globalLock||(locksData.weeks&&locksData.weeks[wk])) return false; return !(_boardWonIn(me,wk)&&!_spWonHalf(me,wk)); }catch(_){ return true; } }
 // [252 · fix] F3 a week's short name: "Week 3 · Jan 17" - the week's number and its first day, short enough for a 320 px phone. [253 · §405] The week box's title, my list's rows and Open a week [254 · §410].
 function _srWeekOpt(wk){ return 'Week '+weekMeta[wk].weekNum+' · '+formatShort(wk); }
 // [253 · §405–§406] wk (the corner button, a row of my list, Open a week): THAT week's box. No week (☰ Split weeks): my list. Opened
@@ -8748,7 +8748,7 @@ function _srWeekOpt(wk){ return 'Week '+weekMeta[wk].weekNum+' · '+formatShort(
 function openSplitBox(wk){
   const me=getCurrentUser(), m=document.getElementById('splitModal'); if(!me||!m) return;
   if(!_splitWeeksOn()||!_srSt().stage) return;
-  const from=(typeof wk==='string'&&wk&&weekMeta[wk])?wk:null;
+  const from=(typeof wk==='string'&&wk&&weekMeta[wk]&&_srWeekOpenable(wk))?wk:null; // [589 · §663] a week opens only while bidding is open and it is not locked; else the list
   if(!_srBox.open){ _srBox.shown=new Set(); _srBox.seenBy=me; _srBox.opener=from?document.activeElement:null; }
   _srBox.open=true; _srBox.html={}; _saF=null; _srBox.wk=from;
   _srPaint(); m.classList.add('show');
@@ -8757,11 +8757,12 @@ function openSplitBox(wk){
 window.openSplitBox=openSplitBox;
 // [253 · §405–§406] THE BOX: its title (the week, "Week 7 · Feb 14", or "Split weeks") and ONE view - the form (#saForm); the week's box: my
 // split there (#saList, state c) or, with none, who is interested, the tick and Propose a split (#srWeekBox, state a; grey notes above it);
-// or my list (#srListBox). While bidding is closed: read-only, and the frozen line [254 · §408]. [255 · §412] In the tick's own time (_srTickOpen)
-// the tick, the names and Open a week work, every other button stays hidden, and the line reads "Proposals open when bidding opens.".
+// or my list (#srListBox). While bidding is closed: the list only, and the frozen line [254 · §408 · 589 · §663].
+// [589 · §663] the week's box shows only while that week can open (_srWeekOpenable); otherwise the box falls back to my list.
 function _srPaint(){
   try{
     const me=getCurrentUser(), m=document.getElementById('splitModal'); if(!me||!m||!_srBox.open) return;
+    if(_srBox.wk&&!(weekMeta[_srBox.wk]&&_srWeekOpenable(_srBox.wk))){ _srBox.wk=null; try{ const t=document.getElementById('srTitle'); if(t) t.focus({preventScroll:true}); }catch(_){} } // [589 · §663] · [589 · L3] the focus to the box's title
     const st=_srSt(), act=_srBiddingOpen(st), ro=!act, gl=!!locksData.globalLock, /* [263 · §505 R2-O11] Global Lock: no split buttons, no form, no frozen line */ busy=_srBox.busy, /* [254 · §408] */ wk=(_srBox.wk&&weekMeta[_srBox.wk])?_srBox.wk:null;
     if(_saF&&(!act||gl||!wk||_saF.wk!==wk)) _saF=null;
     const tt=document.getElementById('srTitle'), ttl=wk?_srWeekOpt(wk):'Split weeks'; if(tt&&tt.textContent!==ttl) tt.textContent=ttl;
@@ -8769,7 +8770,7 @@ function _srPaint(){
     const show=(id,on)=>{ const e=document.getElementById(id); if(e&&e.hidden===on) e.hidden=!on; };
     const put=(id,k,h)=>{ const e=document.getElementById(id); if(e&&_srBox.html[k]!==h){ e.innerHTML=h; _srBox.html[k]=h; } };
     show('saList',!F&&!!wk); show('srWeekBox',!F&&!!wk&&!n); show('srListBox',!F&&!wk); show('srFrozen',!F&&ro);
-    { const fz=document.getElementById('srFrozen'), ft=(ro&&_srTickOpen(st))?SR_NOTYET_TXT:SR_CLOSED_TXT; if(fz&&fz.textContent!==ft) fz.textContent=ft; } // [255 · §412]
+    { const fz=document.getElementById('srFrozen'), ft=SR_CLOSED_TXT; if(fz&&fz.textContent!==ft) fz.textContent=ft; } // [589 · §663]
     if(!F){ if(wk){ if(!n) _srPaintWeek(me,wk,act&&!gl,busy,put); } else _srPaintList(me,act&&!gl,busy,_saCards(me),put); }
     _saFormPaint(me,busy);
   }catch(_){}
@@ -8800,7 +8801,8 @@ function _srPaintList(me,act,busy,cards,put){
   for(const c of cards){ if(c.v.only) continue; if(seen.has(c.wk)){ const r=wait.concat(mine).find(x=>x.wk===c.wk); if(r&&r.po&&c.s.row==='theyStarted'){ r.po.push(displayName(c.s.q)); r.t=_saNames(r.po)+' proposed'; } continue; } seen.add(c.wk); const it={wk:c.wk,t:_saStatus(me,c)}; if(c.s.row==='theyStarted') it.po=[displayName(c.s.q)]; (c.wait?wait:mine).push(it); } // [§539 P1] several proposals on one week: every name
   for(const r of _srOpen()){ if(r.u===me&&!seen.has(r.wk)){ seen.add(r.wk); mine.push({wk:r.wk,t:'Interested'}); } }
   mine.sort((x,y)=>ord.get(x.wk)-ord.get(y.wk));
-  const row=x=>'<button type="button" class="al-gi-row sr-row sr-open" data-sr-open="'+escH(x.wk)+'"'+(busy?' disabled':'')+'><span class="al-gi-t">'+escH(_srWeekOpt(x.wk)+' · '+x.t)+'</span></button>';
+  const row=x=>(act&&_srWeekOpenable(x.wk))?'<button type="button" class="al-gi-row sr-row sr-open" data-sr-open="'+escH(x.wk)+'"'+(busy?' disabled':'')+'><span class="al-gi-t">'+escH(_srWeekOpt(x.wk)+' · '+x.t)+'</span></button>'
+    :'<div class="al-gi-row sr-row"><span class="al-gi-t">'+escH(_srWeekOpt(x.wk)+' · '+x.t)+'</span></div>'; // [589 · §663] a row opens its week only while bidding is open and the week is not locked; else plain text
   let h=(wait.length?'<div class="al-gi-h">Waiting for you</div>'+wait.map(row).join(''):'')+(mine.length?'<div class="al-gi-h">Your weeks</div>'+mine.map(row).join(''):''); // [256 · §418–§419] B1 / B2
   if(!h) h='<div class="al-gi-none">No splits.</div>';
   put('srListRows','rows',h);
@@ -8864,7 +8866,7 @@ async function _srWithdraw(wk){
 // its tap opens the box at that week and goes no further (the rest of a locked card stays inert). '' = no icon: the card as it is.
 function _srIconHtml(wk,won){ // [249 · S2b · §376–§378] R4: won = the viewer won this week - no icon there
   try{
-    if(won===true||!_splitWeeksOn()||!_srOpen().some(r=>r.wk===wk)) return '';
+    if(won===true||!_splitWeeksOn()||!_srWeekOpenable(wk)||!_srOpen().some(r=>r.wk===wk)) return ''; // [589 · §663] never on a locked week, never while bidding is closed
     return '<button type="button" class="sr-icon" aria-label="Interested in a split" title="Interested in a split" data-sr-wk="'+escH(wk)+'" onclick="event.stopPropagation();window.openSplitBox(this.getAttribute(\'data-sr-wk\'))"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4.9 19.1 19.1 4.9"/></svg></button>';
   }catch(_){ return ''; }
 }
@@ -8952,7 +8954,7 @@ function _saCards(me){
     for(const wk of _srWeekKeys()){ if(!weekMeta[wk]||!ws.has(wk)) continue;
       for(const q of _spPairs(me,wk)){ const s=_spStateOf(me,q,wk); if(!s||s.row==='ended'||s.row==='passedOver') continue; const v=_saView(me,s,wk); let key=null; // [253 · §406 Q8]
         if(v.note&&!v.stay){ key=_saNoteKey(me,q,wk,s); if(seen.has(key)){ if(v.only) continue; v.note=''; key=null; } } // [252 · fix] F1 a declined card stays until OK
-        out.push({wk:wk,q:q,s:s,v:v,key:key,wait:act&&(['theyStarted','theyCancel'].indexOf(s.row)>=0||v.acts.some(a=>a[0]==='ok'))}); } } // [252 · fix] F1 OK waits for my tap · [253 · §405]
+        out.push({wk:wk,q:q,s:s,v:v,key:key,wait:act&&_srWeekOpenable(wk)&&(['theyStarted','theyCancel'].indexOf(s.row)>=0||v.acts.some(a=>a[0]==='ok'))}); } } // [589 · §663 · M1] not on a week that can't open · [252 · fix] F1 OK waits for my tap · [253 · §405]
   }catch(_){}
   return out.filter(c=>c.wait).concat(out.filter(c=>!c.wait));
 }
@@ -9089,7 +9091,7 @@ function _saMail(me,q,wk,line){ try{ if(!me||!q||me===q||!line||(line.sp!=='W'&&
 // nothing is written (the caller repaints).
 function _saCheck(act,q,wk){
   const me=getCurrentUser(); if(!me||_srBox.busy) return null;
-  const st=_srSt(); if(!_splitWeeksOn()||!_srBiddingOpen(st)||locksData.globalLock||!wk||!weekMeta[wk]||!q||q===me) return null; // [263 · §505 R2-O11] Global Lock: every card button does nothing // [254 · §408]
+  const st=_srSt(); if(!_splitWeeksOn()||!_srBiddingOpen(st)||!wk||!weekMeta[wk]||!_srWeekOpenable(wk)||!q||q===me) return null; // [589 · §663 · L1] a locked week (or the Global Lock): every card button does nothing · [263 · §505 R2-O11] // [254 · §408]
   const s=_spStateOf(me,q,wk); if(!s||!_saView(me,s,wk).acts.some(a=>a[0]===act)) return null;
   return {me:me,st:st,s:s};
 }
@@ -9147,7 +9149,7 @@ function _saEndInfo(me,q,wk){
 async function _saStart(go){
   const me=getCurrentUser(); if(!me||_srBox.busy) return;
   const st=_srSt(), F=_saF, t=_saFormTerms(me);
-  if(!F||F.mode!=='start'||!t||!_splitWeeksOn()||!_srBiddingOpen(st)||locksData.globalLock||!_spIsPerson(F.q)||(_srHasSplit(me,F.wk)&&!_spWonHalf(me,F.wk))){ _srPaint(); return; } // [251 · §369] a half-holder may start, as the partner
+  if(!F||F.mode!=='start'||!t||!_splitWeeksOn()||!_srBiddingOpen(st)||locksData.globalLock||!_srWeekOpenable(F.wk)||!_spIsPerson(F.q)||(_srHasSplit(me,F.wk)&&!_spWonHalf(me,F.wk))){ _srPaint(); return; } // [251 · §369] a half-holder may start, as the partner
   const q=F.q, wk=F.wk, qs=_spSideOk(q,_spSideOf(q,wk),_spIsPerson);
   if(_saOffersMe(me,q,wk)){ showCenterAlert(_saCrossText(q)); return; } // [249 · S2b · §381] B
   const mh=_spWonHalf(me,wk); // [251 · §369] one per half: I hold a half of a split won here - I may be the PARTNER, for its exact other half
