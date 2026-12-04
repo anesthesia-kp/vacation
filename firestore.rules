@@ -857,7 +857,7 @@ service cloud.firestore {
     //     mail server changes a document after it is written; it uses server credentials that skip these rules.
     //   • Creating a document whose name already exists counts as a CHANGE, so it is refused: that is what makes
     //     a fixed name ("never twice") hold — a double press cannot queue the same e-mail twice.
-    //   • Only the auction admin may READ the outbox (one document, or a list of them).
+    //   • The auction admin may READ the outbox (one document, or a list of them); the schedule admin may read only its own e-mails (by "sched").
     //   • Every field is checked against SCHEMA §2–§3: which kinds exist, which fields each kind may carry (and
     //     no others — so a page can never pre-fill a field the server writes, like `st`, `res` or `text`), the
     //     size and shape of each field, the shape of the document's name, and who may write which kind.
@@ -867,7 +867,7 @@ service cloud.firestore {
     // colleague named in `by`" check read the SAME document, and repeated lookups of one document in one request
     // are cached — the same saving the bid rules above rely on); the admin's reads vacations/adminAccess
     // (isAdmin); the schedule admin's reads dailysched/adminAccess (isSchedAdmin). An admin read of the outbox
-    // costs the same one read.
+    // costs the same one read; a schedule admin who is not also the auction admin pays two (vacations/adminAccess, then dailysched/adminAccess).
     //
     // WHAT THESE RULES CANNOT CHECK (the server checks these; SCHEMA §3.1 and §5):
     //   • the inside of each alert line (`k`, `wk`, `from`, `to`, `bid`, …) — the rules only count the lines (1–60);
@@ -1005,8 +1005,9 @@ service cloud.firestore {
                        == request.auth.token.email.lower());   // … and this reads the SAME document: no extra cost
       }
 
-      // ── who may READ: the auction admin only (the E-mail Log, Not sent, Send again). ──
-      allow get, list: if isAdmin();
+      // ── who may READ: the auction admin (the E-mail Log, Not sent, Send again); the schedule admin only the e-mails it wrote ──
+      // (`by` "sched"), and a list only when the query itself asks for by == "sched" [sched 169 · DECISIONS §648 E1].
+      allow get, list: if isAdmin() || (resource.data.by == 'sched' && isSchedAdmin());
 
       // ── who may CREATE: a well-formed request, from a writer allowed that kind. ──
       // (No update and no delete rule exists on purpose: SCHEMA §1, PLAN-AMENDMENT-3 §3.5 "the admin has NO delete".)
