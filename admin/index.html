@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 466;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 467;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -1397,6 +1397,23 @@ thead th{color:var(--t2)}
             <div class="trow-desc">A vacation photo on the staff sign-in screen, a different one each day.</div>
           </div>
           <div class="tog" id="destinationTog" onclick="toggleDestinationOfDay()"></div>
+        </div>
+      </div>
+      <!-- AUCTION SLIDE DECK [588 · §658] — one stored value, adminSettings.deckLink: the walkthrough PDF's link. Staff see "Auction Slide Deck"
+           in the ☰ menu, just above Sign out, only while it is one plain https:// address (no spaces, at most 500 characters; _deckLinkOk, twin
+           of the staff page's); it opens in a new tab. An empty box with Save removes it. Each site's admin page writes its own site's link.
+           Not a frozen fairness key, so it saves in any phase; a restore keeps the live link, Reset keeps it (as every setting). -->
+      <div class="card">
+        <div class="card-title">Auction Slide Deck</div>
+        <div class="trow" style="align-items:flex-start;flex-direction:column;gap:8px">
+          <div>
+            <div class="trow-label">Link in the staff ☰ menu</div>
+            <div class="trow-desc">Staff see “Auction Slide Deck” in the ☰ menu, just above Sign out; it opens this link in a new tab. Share the PDF as “Anyone with the link”. Empty = no menu item.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%">
+            <input type="url" id="deckLinkInp" class="inp" style="flex:1 1 240px;min-width:0" placeholder="https://…" autocomplete="off" spellcheck="false">
+            <button class="btn btn-primary" style="flex:unset" id="deckLinkSave" onclick="saveDeckLink()">Save</button>
+          </div>
         </div>
       </div>
     </div>
@@ -6295,6 +6312,7 @@ function syncControls(){
   if(et) et.className="tog"+(adminSettings.emailNotifsEnabled!==false?" on":"");
   const dt=document.getElementById("destinationTog"); // [336 · §196] absent key = on
   if(dt) dt.className="tog"+(adminSettings.destinationOfDay!==false?" on":"");
+  if(typeof _deckBoxSync==='function') _deckBoxSync(false); // [588 · §658] the Auction Slide Deck box shows the stored link (not while being typed in)
   try{ if(typeof _swPaintSwitch==='function') _swPaintSwitch(); }catch(_){} // [411 · split weeks, §371] the Split weeks card
   const bt=document.getElementById("blindTog"); // [365 · §261] only an explicit true is on
   if(bt) bt.className="tog"+(adminSettings.blindedBidding===true?" on":"");
@@ -6693,6 +6711,26 @@ window.toggleDestinationOfDay=async function(){ // [404 · §334 A1 · F] confir
     catch(e){ toast('Could not save the Destination of the Day switch ('+(e.code||'error')+') — nothing changed.','err'); return; }
     try{ await adminLog('ALL','ALL',next?'admin-destination-on':'admin-destination-off',undefined,{by:_setupWho()}); }catch(_){} // [404 · §334 A1 · K-Q3] the initials
     toast(next?'Destination of the Day ON':'Destination of the Day OFF', next?'ok':'warn');
+  } });
+};
+// ── [588 · §658] Auction Slide Deck ─────────────────────────────────────────────────────────────────────────────────────────
+// adminSettings.deckLink: the walkthrough PDF's link, shown to staff as "Auction Slide Deck" in the ☰ menu only while it passes _deckLinkOk (TWIN:
+// byte-identical on the staff page). The box is trimmed and must pass the same test; an empty box removes the field. Confirmed (_cfgAsk) and
+// logged (_cfgLog) as every setting. _deckBoxSync draws the box from the stored value, not while the admin is typing in it (force: always).
+function _deckLinkOk(v){ return typeof v==='string'&&v.length<=500&&/^https:\/\/\S+$/.test(v); }
+function _deckBoxSync(force){ try{ const el=document.getElementById('deckLinkInp'); if(!el||(!force&&document.activeElement===el)) return; const raw=((typeof adminSettings!=='undefined'&&adminSettings)||{}).deckLink, t=(typeof raw==='string')?raw:''; if(el.value!==t) el.value=t; }catch(_){} }
+window.saveDeckLink=function(){
+  const el=document.getElementById('deckLinkInp'); if(!el) return;
+  const v=String(el.value||'').trim(), raw=((typeof adminSettings!=='undefined'&&adminSettings)||{}).deckLink;
+  if(v&&!_deckLinkOk(v)){ toast('The link must start with https:// — nothing changed.','err'); return; }
+  const has=raw!==undefined&&raw!==null&&raw!=='';
+  if(v?v===raw:!has){ _deckBoxSync(true); return; } // nothing to change
+  const ch=v?(_deckLinkOk(raw)?'Link changed':'No link → link set'):'Link set → no link';
+  _cfgAsk({ name:'the slide deck link', change:ch, onCancel:()=>_deckBoxSync(true), onConfirm:async()=>{
+    try{ await setDoc(adminRef,{deckLink:v?v:deleteField()},{merge:true}); }
+    catch(e){ toast('Could not save the slide deck link ('+(e.code||'error')+') — nothing changed.','err'); return; }
+    await _cfgLog('Auction Slide Deck',ch);
+    toast(v?'Slide deck link saved':'Slide deck link removed', v?'ok':'warn');
   } });
 };
 // ── [365 · §261, owner 10 Oct 2026] Blinded bidding ─────────────────────────────────────────────────────
@@ -9587,7 +9625,7 @@ function _ruleNoWeakenText(){ return RULE_NOWEAKEN; }
 function _ruleCompSetLine(strict,n){
   if(!strict) return "You can remove any of your bids while bidding is open.";
   // [228 / 392 · §297] §B item 3: with NP off in every phase the line names no NP bids; NP on in any phase: as before (typeof = sandbox convention).
-  if(n===null||n===undefined) return "A winning bid on a competition week can't be removed — only moved, to a week where another bid knocked you out of winning, and once moved it can't be lowered there. "+((typeof _npAnyPhase!=='function'||_npAnyPhase())?"Tied, under-review, losing and NP bids":"Tied, under-review and losing bids")+" can be removed at any time.";
+  if(n===null||n===undefined) return "A winning bid on a competition week can't be removed — only moved, to a week where another bid knocked you out of winning, and once moved it can't be lowered there. "+((typeof _npAnyPhase!=='function'||_npAnyPhase())?"Under-review, losing and NP bids":"Under-review and losing bids")+" can be removed at any time.";
   return "A winning bid of "+n+" or stronger on a competition week can't be removed — only moved, to a week where another bid knocked you out of winning, and once moved it can't be lowered there. Any other bid there can be removed at any time.";
 }
 function _ruleCompSetText(){ return _ruleCompSetLine(!!(typeof adminSettings!=='undefined'&&adminSettings&&adminSettings.bidRuleSet==='strict'),(typeof _strictN==='function')?_strictN():null); } // [384 · §288] the set in force, as this page knows it
@@ -17247,7 +17285,7 @@ async function _doFullRestore(f){
       if(k==='adminSettings'&&v&&typeof v==='object'){ const _lp=((typeof adminSettings!=='undefined'&&adminSettings)||{}).phasePlan, _bp=v.phasePlan, _pn=x=>{ const n=(typeof phasePlanNormalize==='function')?phasePlanNormalize(x):null; return n?(n.fall+'|'+n.p1All):'3|false'; }; if(_cfgCanon(_lp)!==_cfgCanon(_bp)&&_pn(_lp)===_pn(_bp)){ v={...v}; if(_lp===undefined) delete v.phasePlan; else v.phasePlan=_lp; } } // [395 · E2] as the bid numbers': equal once normalised - the LIVE value is written, so the frozen key is not touched
       if(k==='adminSettings'&&(v=(v&&typeof v==='object')?v:{})){ const _la=((typeof adminSettings!=='undefined'&&adminSettings)||{}); const _keep=(x,f)=>{ if(_la[x]!==v[x]&&f(_la[x])===f(v[x])){ v={...v}; if(_la[x]===undefined) delete v[x]; else v[x]=_la[x]; } }; // [383 · §287] the live raw value where both mean the same, so the key is not touched
         _keep('maxNpCumulative',v=>{ const m=(v&&typeof v==='object')?v:{}; return [1,2,3,4].map(p=>{ const raw=m[p]!==undefined?m[p]:m[String(p)]; const n=(raw===undefined||raw===null||raw===''||raw==='none')?NaN:parseInt(raw,10); return (isNaN(n)||n<1)?'-':String(n); }).join(','); }); // [587 · §651] a backup without the NP caps (or with the same caps written another way): the live value is written, so the frozen key is not touched
-        _keep('setupLock',()=>true); _keep('priorityLockEnabled',()=>true); // [403 fix · P1, P4] always the LIVE value, whatever the backup holds · [404 · §334 A3] read by nothing: the last-bid limit is always on · [404 · §334 A1 · A] a stored setupLock is read by nothing: the restore leaves it as it is
+        _keep('setupLock',()=>true); _keep('priorityLockEnabled',()=>true); _keep('deckLink',()=>true); // [588 · §658] deckLink (the Auction Slide Deck link) too · [403 fix · P1, P4] always the LIVE value, whatever the backup holds · [404 · §334 A3] read by nothing: the last-bid limit is always on · [404 · §334 A1 · A] a stored setupLock is read by nothing: the restore leaves it as it is
         for(const _k of ['bidRuleSet','strictThreshold','bidLowerings','npAllowedPhases']){ if(!Object.prototype.hasOwnProperty.call(v,_k)&&_la[_k]!==undefined){ v={...v,[_k]:_la[_k]}; } } // [404 · §334 A1 · K-Q1] the four carry the backup's value only when the backup holds one: a key it lacks keeps the live value (never removed)
         if(v.bidRuleSet==='strict'&&[1,2,3,4].some(p=>_blNorm(v.bidLowerings,p)!=='unlimited')){ v={...v,bidLowerings:{...((v.bidLowerings&&typeof v.bidLowerings==='object')?v.bidLowerings:{}),1:'unlimited',2:'unlimited',3:'unlimited',4:'unlimited'}}; } // [404 · §334 A3 · B2] Strict lands: every phase Unlimited, in this same write
         if(Object.prototype.hasOwnProperty.call(v,'setupReview')||Object.prototype.hasOwnProperty.call(v,'setupUnlock')){ v={...v}; delete v.setupReview; delete v.setupUnlock; } } // the review mark and any unlock are dropped: a restore ends an unlock and asks for a fresh review
@@ -17802,6 +17840,8 @@ window.renderCloudBackups=async function(){
 // [547 · push] 7.11 added at the end of section 7: push alerts (tests/docs/push-alerts-plan/CONTRACT.md §5, §6). 196 items, [12,41,12,16,13,40,11,51].
 // [579 · §636] 2.45 (the admin page's "Refreshing…"), 2.46 (Capacity Adjustments), 3.13 (the close at 0 after the server confirms) and 7.16 (staff
 // "Refreshing…") added, each at the end of its section (tests/docs/build579-old-info-capacity/RULES-LINES.md), and in text-437/rules-text.json (rule 35).
+// [588 · §658] 2.49 (Auction Slide Deck, Staff site) and 7.17 (the ☰ item) added, each at the end of its section; 5.10 says the Strict line only, its
+// empty words "(none)" (tests/docs/build588-deck-menu/PLAN.md A4–A5), and in text-437/rules-text.json (rule 35).
 // Each item: n (its number), kind (new / live / term), html (its approved words), and for a live line its label, the words shown
 // when the setting gives nothing (whenEmpty) and, for the timer mode, the name of each value.
 const RULES_TEXT={sub:"How the auction works: every setting, the decision engine, and the rules staff see. Current values are read each time this page opens.",sections:[
@@ -17866,7 +17906,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
 {"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."},
-{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most NP weeks anyone has already won, so a phase that ran with no limit can be followed by a cap. The NP cap line names only the phases where NP bids can be used."}
+{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most NP weeks anyone has already won, so a phase that ran with no limit can be followed by a cap. The NP cap line names only the phases where NP bids can be used."},
+{"n":"2.49","kind":"new","html":"<b>Auction Slide Deck<\/b> (Staff site) — a link to the walkthrough PDF, shown to staff as “Auction Slide Deck” in the ☰ menu, just above Sign out; it opens in a new tab. Empty = no menu item. Each site has its own link. A restore keeps the link as it is. No effect on bidding."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
@@ -17911,7 +17952,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"5.7","kind":"new","html":"A held bid may still be lowered by the going-down rule. Once it is weaker than the Strict level it is not held, and can be removed."},
 {"n":"5.8","kind":"new","html":"The admin can always remove a bid. Edit Selections warns when the bid is one Strict holds."},
 {"n":"5.9","kind":"new","html":"Staff never see the words Strict or Loose. Under Loose they see one extra rule line: “You can remove any of your bids while bidding is open.” Under Strict they see one extra rule line (below)."},
-{"n":"5.10","kind":"live","html":"Under Loose (the default) staff see no line. Under Strict, every numbered bid, they see:","label":"The Strict line staff see","whenEmpty":"(Loose: no line.)"},
+{"n":"5.10","kind":"live","html":"Under Strict, every numbered bid, staff see:","label":"The Strict line staff see","whenEmpty":"(none)"},
 {"n":"5.11","kind":"new","html":"<span class=\"ex\"><b>Example G — which bids are held<\/b><br>Competition week, capacity 2.0: AF 2 Winning, BB 5 Winning, CC 7 Losing.<br>Strict, every numbered bid: AF and BB held; CC not. Strict, 3 or stronger: AF held; BB (5) removable.<br>A tie under Strict (AF 3, BB 3 on a 1.0 week): both Under Review (tie), neither held.<\/span>"},
 {"n":"5.12","kind":"new","html":"<span class=\"ex\"><b>Example H — a move<\/b><br>Strict, every numbered bid. Weeks X and Y, capacity 1.0 each. AF 3 on X (Winning), BB 6 on X. AF 5 on Y was Winning until CC bid 4 there.<br>AF removes 3 from X: refused (held). AF may move it to Y only. After the move: BB Winning on X; AF 3 Winning on Y, CC Losing.<br>On Y, AF 3 → 4: refused (moved mark). AF 3 → 1: allowed.<\/span>"},
 {"n":"5.13","kind":"new","html":"<span class=\"ex\"><b>Example I — lowered below the level<\/b><br>Strict, 3 or stronger. Capacity 3.0: AF 1, BB 5, DD 6 Winning; CC 8 Losing. AF's 1 is held.<br>AF lowers 1 → 4: allowed (still Winning, no weaker than DD's 6). AF's 4 is not held → AF can remove it.<\/span>"}
@@ -17975,7 +18016,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"7.13","kind":"new","html":"When every alert has been viewed, on any device, opening the auction on a device clears that device's push alerts."},
 {"n":"7.14","kind":"new","html":"<b>Alerts and admin changes<\/b> — an admin change sends no \"Notify if a week opens up\" or \"Your withdrawn bid would win again\" e-mail. When an admin removal or a weaker bid could open a week, its box lists the people with either alert on that week, so the admin can message them or reset the timer."},
 {"n":"7.15","kind":"new","html":"<b>Notify if a week opens up<\/b> — a locked week can't be chosen, and is listed last. An alert can't be set for a bid that would already win on that week. It e-mails when another person's withdrawal or lowering means the bid could win — or, from a losing position, be under review."},
-{"n":"7.16","kind":"new","html":"When the page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" in place of the board, the timer and the banners until the server answers. Nothing can be saved meanwhile."}
+{"n":"7.16","kind":"new","html":"When the page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" in place of the board, the timer and the banners until the server answers. Nothing can be saved meanwhile."},
+{"n":"7.17","kind":"new","html":"<b>Auction Slide Deck<\/b> (☰ menu) — opens the walkthrough the admin linked, in a new tab. Shown only while a link is set."}
 ]},
 {n:"8",title:"Glossary",items:[
 {"n":"8.1","kind":"term","html":"The admin's decision that a person gets the week. Possible only once bidding is closed.","term":"Approve"},
