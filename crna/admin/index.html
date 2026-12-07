@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 468;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 470;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -1398,23 +1398,8 @@ thead th{color:var(--t2)}
           <div class="tog" id="destinationTog" onclick="toggleDestinationOfDay()"></div>
         </div>
       </div>
-      <!-- AUCTION SLIDE DECK [588 · §658] — one stored value, adminSettings.deckLink: the walkthrough PDF's link. Staff see "Auction Slide Deck"
-           in the ☰ menu, just above Sign out, only while it is one plain https:// address (no spaces, at most 500 characters; _deckLinkOk, twin
-           of the staff page's); it opens in a new tab. An empty box with Save removes it. Each site's admin page writes its own site's link.
-           Not a frozen fairness key, so it saves in any phase; a restore keeps the live link, Reset keeps it (as every setting). -->
-      <div class="card">
-        <div class="card-title">Auction Slide Deck</div>
-        <div class="trow" style="align-items:flex-start;flex-direction:column;gap:8px">
-          <div>
-            <div class="trow-label">Link in the staff ☰ menu</div>
-            <div class="trow-desc">Staff see “Auction Slide Deck” in the ☰ menu, just above Sign out; it opens this link in a new tab. Share the PDF as “Anyone with the link”. Empty = no menu item.</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%">
-            <input type="url" id="deckLinkInp" class="inp" style="flex:1 1 240px;min-width:0" placeholder="https://…" autocomplete="off" spellcheck="false">
-            <button class="btn btn-primary" style="flex:unset" id="deckLinkSave" onclick="saveDeckLink()">Save</button>
-          </div>
-        </div>
-      </div>
+      <!-- [591 · §672 Q3] No Auction Slide Deck card: the walkthrough is kept with the site (guide/) and the staff page picks the one for
+           this auction's rules (_deckFile). A deckLink a settings document still holds is read by nothing. -->
     </div>
 
     <!-- [404 · §334 A3 · D] BACKUPS & RESET (panel id "controls", kept): Backups & Restore and Reset Auction -->
@@ -2144,6 +2129,7 @@ function _enterAdmin(u){
 window.adminContinue=function(){ if(_pendingAdminUser) _enterAdmin(_pendingAdminUser); };
 window.adminSignInAsOther=function(){ try{localStorage.removeItem('crnaAdminRemembered');}catch(_){}; _pendingAdminUser=null; signOut(auth).catch(()=>{}); };
 onAuthStateChanged(auth, async u => {
+  if(u) _siStop(); // [590 · §670] B: the answer came
   const justNow=_justSignedIn; _justSignedIn=false;
   const ok=await checkAdminAccess(u);
   const gate=document.getElementById('authGate');
@@ -2172,22 +2158,43 @@ onAuthStateChanged(auth, async u => {
     if(who) who.textContent=(u&&u.email)?('Signed in as '+u.email+' — this account is not authorized.'):'';
   }
 });
+// [590 · §670] B · A LOST ANSWER IS SAID. After a Google sign-in tap, once this page is back in front (the Google window gone), if no
+// Google sign-in has arrived 8 s later, the line below shows. In a Home Screen web app on an iPhone, Firebase opens Google in a window it
+// cannot watch, so its own "window closed" never comes and the tap would otherwise wait with no word. A late answer still signs in, and
+// the page's usual sign-in path clears the line.
+let _siPending=0, _siSeq=0, _siTimer=null;
+function _siStart(){ _siPending=++_siSeq; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } return _siPending; }
+function _siStop(){ _siPending=0; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } }
+function _siArm(){
+  if(!_siPending||document.visibilityState!=='visible') return;
+  if(_siTimer) clearTimeout(_siTimer);
+  const id=_siPending;
+  _siTimer=setTimeout(()=>{ _siTimer=null; if(_siPending!==id) return; _siPending=0;
+    if(auth.currentUser&&!auth.currentUser.isAnonymous) return; // the answer came: nothing to say
+    { const e=document.getElementById('authGateErr'); if(e) e.textContent="Google sign-in didn't finish. Tap Sign in with Google again."; } }, 8000);
+}
+document.addEventListener('visibilitychange',_siArm); window.addEventListener('focus',_siArm);
 window.adminGoogleSignIn=async function(){
   const err=document.getElementById('authGateErr');
   if(err) err.textContent='';
+  _siStart(); // [590 · §670] B
   try{
     // Remember-me controls both the one-tap Continue on return AND how long the
     // Google session survives: checked → persists across browser restarts;
     // unchecked → this session only, and next visit needs a fresh sign-in.
     const remember=document.getElementById('authRememberMe');
     const doRemember = !remember || remember.checked;
-    await setPersistence(auth, doRemember ? browserLocalPersistence : browserSessionPersistence).catch(()=>{});
+    // [590 · §670] A: Google opens straight from the tap — nothing is waited for before signInWithPopup (an iPhone trusts a pop-up only
+    // then). The Remember-me choice is still applied first: Firebase queues it ahead of storing the sign-in.
+    setPersistence(auth, doRemember ? browserLocalPersistence : browserSessionPersistence).catch(()=>{});
     try{ if(doRemember) localStorage.setItem('crnaAdminRemembered','1'); else localStorage.removeItem('crnaAdminRemembered'); }catch(_){}
     _justSignedIn=true;
     const provider=new GoogleAuthProvider();
     if(provider.setCustomParameters) provider.setCustomParameters({prompt:'select_account'});
     await signInWithPopup(auth, provider);
   }catch(e){
+    if(e&&e.code==='auth/cancelled-popup-request') return; // [590 · §670] C: a newer tap took over; its own outcome speaks
+    _siStop();
     _justSignedIn=false;
     if(err) err.textContent='Sign-in failed: '+((e&&e.message)||e)+' — if a pop-up was blocked, allow pop-ups for this site and try again.';
   }
@@ -6311,7 +6318,6 @@ function syncControls(){
   if(et) et.className="tog"+(adminSettings.emailNotifsEnabled!==false?" on":"");
   const dt=document.getElementById("destinationTog"); // [336 · §196] absent key = on
   if(dt) dt.className="tog"+(adminSettings.destinationOfDay!==false?" on":"");
-  if(typeof _deckBoxSync==='function') _deckBoxSync(false); // [588 · §658] the Auction Slide Deck box shows the stored link (not while being typed in)
   try{ if(typeof _swPaintSwitch==='function') _swPaintSwitch(); }catch(_){} // [411 · split weeks, §371] the Split weeks card
   const bt=document.getElementById("blindTog"); // [365 · §261] only an explicit true is on
   if(bt) bt.className="tog"+(adminSettings.blindedBidding===true?" on":"");
@@ -6710,26 +6716,6 @@ window.toggleDestinationOfDay=async function(){ // [404 · §334 A1 · F] confir
     catch(e){ toast('Could not save the Destination of the Day switch ('+(e.code||'error')+') — nothing changed.','err'); return; }
     try{ await adminLog('ALL','ALL',next?'admin-destination-on':'admin-destination-off',undefined,{by:_setupWho()}); }catch(_){} // [404 · §334 A1 · K-Q3] the initials
     toast(next?'Destination of the Day ON':'Destination of the Day OFF', next?'ok':'warn');
-  } });
-};
-// ── [588 · §658] Auction Slide Deck ─────────────────────────────────────────────────────────────────────────────────────────
-// adminSettings.deckLink: the walkthrough PDF's link, shown to staff as "Auction Slide Deck" in the ☰ menu only while it passes _deckLinkOk (TWIN:
-// byte-identical on the staff page). The box is trimmed and must pass the same test; an empty box removes the field. Confirmed (_cfgAsk) and
-// logged (_cfgLog) as every setting. _deckBoxSync draws the box from the stored value, not while the admin is typing in it (force: always).
-function _deckLinkOk(v){ return typeof v==='string'&&v.length<=500&&/^https:\/\/\S+$/.test(v); }
-function _deckBoxSync(force){ try{ const el=document.getElementById('deckLinkInp'); if(!el||(!force&&document.activeElement===el)) return; const raw=((typeof adminSettings!=='undefined'&&adminSettings)||{}).deckLink, t=(typeof raw==='string')?raw:''; if(el.value!==t) el.value=t; }catch(_){} }
-window.saveDeckLink=function(){
-  const el=document.getElementById('deckLinkInp'); if(!el) return;
-  const v=String(el.value||'').trim(), raw=((typeof adminSettings!=='undefined'&&adminSettings)||{}).deckLink;
-  if(v&&!_deckLinkOk(v)){ toast('The link must start with https:// — nothing changed.','err'); return; }
-  const has=raw!==undefined&&raw!==null&&raw!=='';
-  if(v?v===raw:!has){ _deckBoxSync(true); return; } // nothing to change
-  const ch=v?(_deckLinkOk(raw)?'Link changed':'No link → link set'):'Link set → no link';
-  _cfgAsk({ name:'the slide deck link', change:ch, onCancel:()=>_deckBoxSync(true), onConfirm:async()=>{
-    try{ await setDoc(adminRef,{deckLink:v?v:deleteField()},{merge:true}); }
-    catch(e){ toast('Could not save the slide deck link ('+(e.code||'error')+') — nothing changed.','err'); return; }
-    await _cfgLog('Auction Slide Deck',ch);
-    toast(v?'Slide deck link saved':'Slide deck link removed', v?'ok':'warn');
   } });
 };
 // ── [365 · §261, owner 10 Oct 2026] Blinded bidding ─────────────────────────────────────────────────────
@@ -17841,6 +17827,8 @@ window.renderCloudBackups=async function(){
 // "Refreshing…") added, each at the end of its section (tests/docs/build579-old-info-capacity/RULES-LINES.md), and in text-437/rules-text.json (rule 35).
 // [588 · §658] 2.49 (Auction Slide Deck, Staff site) and 7.17 (the ☰ item) added, each at the end of its section; 5.10 says the Strict line only, its
 // empty words "(none)" (tests/docs/build588-deck-menu/PLAN.md A4–A5), and in text-437/rules-text.json (rule 35).
+// [591 · §672] 2.49 removed with its Settings card; 7.17 reworded (the walkthrough kept with the site) and 7.18 added (the Quick Guide)
+// at the end of section 7 (tests/docs/build591-quick-guide/PLAN.md), and in text-437/rules-text.json (rule 35).
 // Each item: n (its number), kind (new / live / term), html (its approved words), and for a live line its label, the words shown
 // when the setting gives nothing (whenEmpty) and, for the timer mode, the name of each value.
 const RULES_TEXT={sub:"How the auction works: every setting, the decision engine, and the rules staff see. Current values are read each time this page opens.",sections:[
@@ -17905,8 +17893,7 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"2.45","kind":"new","html":"When the admin page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" over the page, and the actions that change bids, decisions, phases, the timer, results or capacity, restore or reset wait until it is current again."},
 {"n":"2.46","kind":"new","html":"<b>Capacity Adjustments<\/b> (Week Capacity, before Phase 1 and between phases) — pick months, then weeks, and enter the FTE to leave open; each ticked week's capacity becomes the FTE its approved winners hold plus that number. A backup first, each change in the Change Log."},
 {"n":"2.47","kind":"new","html":"<b>Stats<\/b> (Settings menu) — read only, for the auction so far: approved wins in every finished phase and round, plus this phase's approvals. Three reports, one at a time, picked by the buttons at the top, beside an \"As of\" choice that sets People and Weeks: Current, or the end of any finished phase or round (everything counted as it stood when that phase closed). People: each person's weeks approved (a split week counts their share), NP bids approved and bid numbers left (Current counts live bids, as User Bids does), with the average weeks approved per person and per 1.0 FTE. Weeks: each week's average winning bid (a combination counts as its strongest number; NP is not averaged), # of People Approved (a split's partner included), # of FTE Approved (the FTE the approved wins use; a split week counts the split's blended FTE), # of People Interested (everyone who placed a bid on the week, bids later taken off included), # of bid changes (every bid placed, changed, lowered or taken off on the week, by staff or an admin) and Available (as on the Capacity page; as of a phase's end, each week's capacity as set today less the FTE approved by then). By phase: each finished phase and round's average winning bid and average # of bids approved (the bids first approved in that phase, a split week one bid, per person on the roster). People sort by weeks approved or initials; Weeks by calendar, average winning bid, # of People Approved, # of FTE Approved, # of People Interested or # of bid changes (most first). PDF and Excel carry all three, in the order on screen, with the \"As of\" choice named."},
-{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most NP weeks anyone has already won, so a phase that ran with no limit can be followed by a cap. The NP cap line names only the phases where NP bids can be used."},
-{"n":"2.49","kind":"new","html":"<b>Auction Slide Deck<\/b> (Staff site) — a link to the walkthrough PDF, shown to staff as “Auction Slide Deck” in the ☰ menu, just above Sign out; it opens in a new tab. Empty = no menu item. Each site has its own link. A restore keeps the link as it is. No effect on bidding."}
+{"n":"2.48","kind":"new","html":"<b>Cumulative NP Caps<\/b> — the most NP weeks a person may hold through each phase: NP weeks won earlier plus NP bids placed this phase. A bid changed to NP counts as a new NP bid. On a split week, only the bidder's own half of an NP bid counts toward the bidder's NP cap; the partner's half does not count toward the partner's NP cap (it still counts toward the partner's bid cap). NP bids also count toward the Cumulative Bid Caps. One value for all RVA rounds; a later cap cannot be lower than an earlier one, and among phases still to come, after one with no limit no later phase has a cap. Locked while a phase is running. Between phases, phases already run keep the caps they ran with; only phases still to come can change, and none can be lower than the most NP weeks anyone has already won, so a phase that ran with no limit can be followed by a cap. The NP cap line names only the phases where NP bids can be used."}
 ]},
 {n:"3",title:"Timer",items:[
 {"n":"3.1","kind":"new","html":"The timer decides when a phase's bidding ends. At 0, bidding closes for everyone."},
@@ -18016,7 +18003,8 @@ const RULES_TEXT={sub:"How the auction works: every setting, the decision engine
 {"n":"7.14","kind":"new","html":"<b>Alerts and admin changes<\/b> — an admin change sends no \"Notify if a week opens up\" or \"Your withdrawn bid would win again\" e-mail. When an admin removal or a weaker bid could open a week, its box lists the people with either alert on that week, so the admin can message them or reset the timer."},
 {"n":"7.15","kind":"new","html":"<b>Notify if a week opens up<\/b> — a locked week can't be chosen, and is listed last. An alert can't be set for a bid that would already win on that week. It e-mails when another person's withdrawal or lowering means the bid could win — or, from a losing position, be under review."},
 {"n":"7.16","kind":"new","html":"When the page can't be sure what it shows is current (the connection lost or slow, or the page back on screen after 30 seconds or more away), it shows \"Refreshing…\" in place of the board, the timer and the banners until the server answers. Nothing can be saved meanwhile."},
-{"n":"7.17","kind":"new","html":"<b>Auction Slide Deck<\/b> (☰ menu) — opens the walkthrough the admin linked, in a new tab. Shown only while a link is set."}
+{"n":"7.17","kind":"new","html":"<b>Auction Slide Deck<\/b> (☰ menu) — opens the walkthrough PDF kept with the site, in the device's own viewer: the one for this auction's rule set (Strict or Loose), with the split-week pages while Split weeks is on. Shown once the settings have loaded."},
+{"n":"7.18","kind":"new","html":"<b>Quick Guide<\/b> (☰ menu) — a list of short videos: alerts, split weeks (only while Split weeks is on), the web app, placing and changing a bid, reading your board. The one chosen plays filling the screen; when it ends, or on Back to videos, the list comes back. Nothing changes in the auction."}
 ]},
 {n:"8",title:"Glossary",items:[
 {"n":"8.1","kind":"term","html":"The admin's decision that a person gets the week. Possible only once bidding is closed.","term":"Approve"},

@@ -264,6 +264,7 @@ function stampCopy(copy) {
   // file inside the copy's folder. Each points one folder up, at the MD site's own file.
   rep('staff', 'url(fonts/', 'url(../fonts/', 2);                          // the two font files
   rep('staff', "'img/destinations/'", "'../img/destinations/'", 1);         // the destination pictures
+  rep('staff', "const _GUIDE_DIR='guide/';", "const _GUIDE_DIR='../guide/';", 1); // [591 · §671] the Quick Guide videos and the decks
   rep('admin', 'url(../fonts/', 'url(../../fonts/', 4);                    // the two font files, twice
 
   // ── 7 · [547 · icons] Home Screen icon, name and web-app settings file: the copy's own ──
