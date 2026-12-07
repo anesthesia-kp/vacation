@@ -17,7 +17,7 @@
    push-driven gate (adminSettings.requiredBuilds — armed by the admin page). */
 (function () {
   var PAGE = "index";  // this page's key in versions.json
-  var BUILD = 306;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 307;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; window.PAGE = PAGE; // [build 139 · GATE]
   var lastCheck = 0;
   function check() {
@@ -1246,7 +1246,10 @@ const app = initializeApp({
   projectId:"vacation-25e8e",
   storageBucket:"vacation-25e8e.firebasestorage.app",
   messagingSenderId:"390938040016",
-  appId:"1:390938040016:web:2dece784efd16db34a70d5"
+  appId:"1:390938040016:web:2dece784efd16db34a70d5",
+  // [594 · §675] W: in a Home Screen web app, Google's sign-in helper is the site's own copy (/__/auth/), so its answer reaches
+  // the page; in a browser each project's own helper answers, as it always has.
+  ...((()=>{ try{ return window.navigator.standalone===true||!!(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches); }catch(_){ return false; } })()?{authDomain:"anesthesia-kp.github.io"}:{})
 }, 'user-site');
 // ── App Check [build 146] ────────────────────────────────────────
 // Attests that a request came from THIS page rather than from a script holding the
@@ -9526,18 +9529,25 @@ window.updateLoginPwState=updateLoginPwState;
 // Google sign-in has arrived 8 s later, the line below shows. In a Home Screen web app on an iPhone, Firebase opens Google in a window it
 // cannot watch, so its own "window closed" never comes and the tap would otherwise wait with no word. A late answer still signs in, and
 // the page's usual sign-in path clears the line.
-let _siPending=0, _siSeq=0, _siTimer=null;
-function _siStart(){ _siPending=++_siSeq; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } return _siPending; }
+let _siPending=0, _siSeq=0, _siTimer=null, _siHid=false;
+// [594 · §675] B: the page's sign-in listener (_siAuthFn) can miss Google's answer in a Home Screen web app (seen 7 Dec 2026);
+// the answer itself then finishes the sign-in — once per sign-in (_siSeenUid).
+var _siSeenUid='', _siAuthFn=null;
+function _siAnswer(u){ if(u&&!u.isAnonymous&&_siSeenUid!==u.uid&&typeof _siAuthFn==='function') _siAuthFn(u); }
+function _siStart(){ _siPending=++_siSeq; _siHid=false; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } return _siPending; }
 function _siStop(){ _siPending=0; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } }
 function _siArm(){
-  if(!_siPending||document.visibilityState!=='visible') return;
+  // [594 · §675] A: the 8 s count starts only once the page has been hidden (Google's window in front) and is shown again —
+  // never from the focus that comes a split second after the tap, while the person is still choosing an account.
+  if(document.visibilityState==='hidden'){ if(_siPending) _siHid=true; return; }
+  if(!_siPending||!_siHid||document.visibilityState!=='visible') return;
   if(_siTimer) clearTimeout(_siTimer);
   const id=_siPending;
   _siTimer=setTimeout(()=>{ _siTimer=null; if(_siPending!==id) return; _siPending=0;
     if(auth.currentUser&&!auth.currentUser.isAnonymous) return; // the answer came: nothing to say
     showSigninError("Google sign-in didn't finish. Tap Sign in with Google again."); }, 8000);
 }
-document.addEventListener('visibilitychange',_siArm); window.addEventListener('focus',_siArm);
+document.addEventListener('visibilitychange',_siArm);
 // Layered ON TOP of the anonymous read session (which stays untouched and keeps
 // public data flowing). Clicking the button replaces the anonymous user with a
 // Google user; the second onAuthStateChanged handler below resolves that user's
@@ -9554,7 +9564,7 @@ window.userGoogleSignIn = async function(){
     _userJustSignedIn=true;
     const provider=new GoogleAuthProvider();
     if(provider.setCustomParameters) provider.setCustomParameters({prompt:'select_account'});
-    await signInWithPopup(auth, provider);
+    const _siRes=await signInWithPopup(auth, provider); _siAnswer(_siRes&&_siRes.user); // [594 · §675] B
   } catch(e){
     if(e&&e.code==='auth/cancelled-popup-request') return; // [590 · §670] C: a newer tap took over; its own outcome speaks
     _siStop();
@@ -9631,7 +9641,8 @@ function _signInNotRegistered(u){
 }
 // SECOND auth handler (the anonymous bootstrap one above is left intact). Fires on
 // every auth change but only acts on a non-anonymous Google user with an email.
-onAuthStateChanged(auth, async u => {
+onAuthStateChanged(auth, _siAuthFn = async u => {
+  if(!(u && !u.isAnonymous)) _siSeenUid=''; else if(_siSeenUid===u.uid) return; else _siSeenUid=u.uid; // [594 · §675] B: once per sign-in
   if(!(u && !u.isAnonymous && u.email)) return;      // ignore the anon read session
   _siStop(); // [590 · §670] B: the answer came
   // Now that we hold a real (non-anonymous) Google token, read the login map with
