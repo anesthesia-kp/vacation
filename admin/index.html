@@ -19,7 +19,7 @@
       is poked, arming the push-driven build gate (adminSettings.requiredBuilds). */
 (function () {
   var PAGE = "admin";  // this page's key in versions.json
-  var BUILD = 474;    // bump this AND versions.json[PAGE] on each deploy of this file
+  var BUILD = 475;    // bump this AND versions.json[PAGE] on each deploy of this file
   window.BUILD = BUILD; // exposed for exportBackup and diagnostics — BUILD itself is IIFE-scoped
   window.PAGE = PAGE;   // [build 268 · GATE] page key for the module-side gate
   var lastCheck = 0;
@@ -2134,7 +2134,8 @@ window.adminContinue=function(){ if(_pendingAdminUser) _enterAdmin(_pendingAdmin
 window.adminSignInAsOther=function(){ try{localStorage.removeItem('adminRemembered');}catch(_){}; _pendingAdminUser=null; signOut(auth).catch(()=>{}); };
 onAuthStateChanged(auth, _siAuthFn = async u => {
   if(!(u && !u.isAnonymous)) _siSeenUid=''; else if(_siSeenUid===u.uid) return; else _siSeenUid=u.uid; // [594 · §675] B: once per sign-in
-  if(u) _siStop(); // [590 · §670] B: the answer came
+  if(u) _siStop(true); // [590 · §670] B: the answer came · [596 · §676] the count stops; "Signing in…" holds until this listener ends (finally, below)
+  try{
   const justNow=_justSignedIn; _justSignedIn=false;
   const ok=await checkAdminAccess(u);
   const gate=document.getElementById('authGate');
@@ -2162,6 +2163,7 @@ onAuthStateChanged(auth, _siAuthFn = async u => {
     if(card) card.style.display='block';
     if(who) who.textContent=(u&&u.email)?('Signed in as '+u.email+' — this account is not authorized.'):'';
   }
+  } finally { if(u) _siBusy(false); } // [596 · §676] the button back once the page has finished the sign-in
 });
 // [590 · §670] B · A LOST ANSWER IS SAID. After a Google sign-in tap, once this page is back in front (the Google window gone), if no
 // Google sign-in has arrived 8 s later, the line below shows. In a Home Screen web app on an iPhone, Firebase opens Google in a window it
@@ -2173,7 +2175,7 @@ let _siPending=0, _siSeq=0, _siTimer=null, _siHid=false;
 var _siSeenUid='', _siAuthFn=null;
 function _siAnswer(u){ if(u&&!u.isAnonymous&&_siSeenUid!==u.uid&&typeof _siAuthFn==='function') _siAuthFn(u); }
 function _siStart(){ _siPending=++_siSeq; _siHid=false; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } return _siPending; }
-function _siStop(){ _siPending=0; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } _siBusy(false); } // [595 · §675] the button back
+function _siStop(hold){ _siPending=0; if(_siTimer){ clearTimeout(_siTimer); _siTimer=null; } if(!hold) _siBusy(false); } // [595 · §675] the button back · [596 · §676] hold: not yet — the page is still finishing the sign-in
 // [595 · §675] the Google button says the tap landed — disabled, "Signing in…" — until the sign-in settles: signed in or a real
 // failure (_siStop), or the 8 s line. Its own words come back each time, so a later sign-out finds the usual button.
 var _siBtnHtml=null;
